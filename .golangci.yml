@@ -1,0 +1,7 @@
+version: "2"
+linters:
+  exclusions:
+    rules:
+      # Test setup errors surface as test failures anyway.
+      - path: _test\.go
+        linters: [errcheck]
