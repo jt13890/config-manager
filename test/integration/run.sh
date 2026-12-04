@@ -41,7 +41,7 @@ step() { # name command...
 	shift
 	if ! "$@" >"$W/step.log" 2>&1; then
 		cat "$W/step.log"
-		echo "::error::$name failed:%0A$(tail -n 15 "$W/step.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+		echo "::error::$name failed:%0A$({ grep -E "ERROR|error:|not found|no such" "$W/step.log" | tail -n 8; tail -n 12 "$W/step.log"; } | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
 		exit 1
 	fi
 }
