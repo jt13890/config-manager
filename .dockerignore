@@ -1,5 +1,4 @@
 .git
 dist
 keys
-**/secrets
-test/integration/out
+deploy/compose/secrets
