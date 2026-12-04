@@ -3,7 +3,7 @@ ARG BASE=debian:stable-slim
 FROM ${BASE}
 ENV container=docker DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      systemd systemd-sysv dbus haproxy sssd sssd-ldap sssd-tools curl openssl ca-certificates \
+      systemd systemd-sysv dbus procps haproxy sssd sssd-ldap sssd-tools curl openssl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 RUN systemctl mask systemd-udevd.service systemd-udevd-kernel.socket systemd-udevd-control.socket getty@.service console-getty.service \
     && systemctl enable haproxy

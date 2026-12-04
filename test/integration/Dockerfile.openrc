@@ -2,7 +2,10 @@
 FROM alpine:3.24
 RUN apk add --no-cache openrc haproxy curl openssl
 # Optional: the SSSD scenario is skipped, visibly, if Alpine cannot provide it.
-RUN apk add --no-cache sssd sssd-tools || apk add --no-cache sssd || echo "sssd is not installable"
+# Alpine ships sssd (with sssctl) only in edge/testing.
+ARG EDGE=https://dl-cdn.alpinelinux.org/alpine/edge
+RUN apk add --no-cache --repository $EDGE/main --repository $EDGE/community --repository $EDGE/testing sssd sssd-openrc \
+    || echo "sssd is not installable"
 RUN printf 'rc_sys="docker"\nrc_provide="loopback net"\n' >>/etc/rc.conf \
     && sed -i '/getty/d' /etc/inittab \
     && mkdir -p /run/openrc && touch /run/openrc/softlevel
