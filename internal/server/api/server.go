@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jt13890/config-manager/internal/server/ca"
+	"github.com/jt13890/config-manager/internal/server/oidc"
 	"github.com/jt13890/config-manager/internal/server/secrets"
 	"github.com/jt13890/config-manager/internal/server/store"
 )
@@ -34,6 +35,7 @@ type Options struct {
 	Box         *secrets.Box
 	ReleasesDir string
 	ReleaseKey  ed25519.PublicKey // optional: verify uploads
+	OIDC        *oidc.Provider    // optional single sign-on
 	// TrustedProxies enables reverse-proxy mode (b). Empty means the header is
 	// never accepted.
 	TrustedProxies []netip.Prefix

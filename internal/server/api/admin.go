@@ -36,6 +36,7 @@ func (s *Server) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	route := func(pattern, role string, h userHandler) { mux.HandleFunc(pattern, s.wrap(s.user(role, h))) }
 	mux.HandleFunc("POST /api/login", s.wrap(s.login))
+	s.oidcRoutes(mux)
 	route("POST /api/logout", auth.ReadOnly, s.logout)
 	route("GET /api/me", auth.ReadOnly, func(w http.ResponseWriter, _ *http.Request, u User) error {
 		return ok(w, map[string]any{"name": u.Name, "role": u.Role, "totp": u.TOTP != ""})
@@ -120,7 +121,8 @@ func (s *Server) user(role string, next userHandler) handler {
 		if err == nil {
 			err = s.Store.Get(r.Context(), kUser, sess.User, &u)
 		}
-		if errors.Is(err, store.ErrNotFound) || (err == nil && (time.Now().Unix() >= sess.Expires || u.Disabled)) {
+		// Provider accounts stop working when single sign-on is turned off.
+		if errors.Is(err, store.ErrNotFound) || (err == nil && (time.Now().Unix() >= sess.Expires || u.Disabled || (u.Subject != "" && s.OIDC == nil))) {
 			return fail(401, "session is invalid or expired")
 		}
 		if err != nil {
@@ -239,6 +241,9 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ User) error {
 
 func (s *Server) totpBegin(w http.ResponseWriter, r *http.Request, u User) error {
 	secret := auth.NewTOTPSecret()
+	if u.Subject != "" {
+		return fail(400, "set up two-factor sign-in at the identity provider")
+	}
 	err := s.Store.Update(r.Context(), kUser, u.Name, &u, func() error {
 		if u.TOTP != "" {
 			return fail(409, "TOTP is already on; an admin can reset it")
@@ -284,7 +289,7 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, _ User) error
 	}
 	out := []map[string]any{}
 	for _, u := range users {
-		out = append(out, map[string]any{"name": u.Name, "role": u.Role, "totp": u.TOTP != "", "disabled": u.Disabled})
+		out = append(out, map[string]any{"name": u.Name, "role": u.Role, "totp": u.TOTP != "", "disabled": u.Disabled, "sso": u.Subject != ""})
 	}
 	return ok(w, out)
 }
@@ -325,13 +330,20 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request, actor User) err
 		Password  string `json:"password"`
 		Disabled  bool   `json:"disabled"`
 		ResetTOTP bool   `json:"reset_totp"`
+		// ResetIdentity lets the next single sign-on with this name claim
+		// the account, for example after the provider was rebuilt.
+		ResetIdentity bool `json:"reset_identity"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		return err
 	}
 	name := r.PathValue("name")
-	if !auth.ValidRole(req.Role) || !nameRE.MatchString(name) {
+	external, isExternal := strings.CutPrefix(name, oidcPrefix)
+	if !auth.ValidRole(req.Role) || !(nameRE.MatchString(name) || (isExternal && oidcNameRE.MatchString(external))) {
 		return fail(400, "invalid user name or role")
+	}
+	if isExternal && (req.Password != "" || req.ResetTOTP) {
+		return fail(400, "single sign-on accounts have no password or TOTP here")
 	}
 	if name == actor.Name && (req.Disabled || req.Role != auth.Admin) {
 		return fail(400, "you cannot remove your own admin access")
@@ -346,6 +358,9 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request, actor User) err
 	var u User
 	err := s.Store.Update(r.Context(), kUser, name, &u, func() error {
 		u.Role, u.Disabled = req.Role, req.Disabled
+		if req.ResetIdentity && isExternal {
+			u.Subject = oidcReset
+		}
 		if hash != "" {
 			u.Password = hash
 		}

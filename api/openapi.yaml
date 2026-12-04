@@ -18,6 +18,25 @@ paths:
       security: []
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Login"}}}}
       responses: {"200": {description: Session token and role}, default: {$ref: "#/components/responses/Error"}}
+  /api/oidc:
+    get: {summary: Whether single sign-on is on, security: [], responses: {"200": {description: "enabled, name"}}}
+  /api/oidc/login:
+    get: {summary: Redirect to the identity provider, security: [], responses: {"303": {description: Redirect}, "404": {description: Not configured}}}
+  /api/oidc/callback:
+    get:
+      summary: Return from the identity provider
+      security: []
+      parameters:
+        - {name: code, in: query, required: false, schema: {type: string}}
+        - {name: state, in: query, required: false, schema: {type: string}}
+        - {name: error, in: query, required: false, schema: {type: string}}
+      responses: {"303": {description: "Redirect to the UI"}, "404": {description: Not configured}}
+  /api/oidc/session:
+    post:
+      summary: Collect the new session token once, using the cookie from the callback
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      responses: {"200": {description: Session token and role}, default: {$ref: "#/components/responses/Error"}}
   /api/logout:
     post: {summary: Sign out (readonly), responses: {"200": {description: OK}}}
   /api/me:
@@ -163,7 +182,7 @@ components:
     Error: {description: Error, content: {application/json: {schema: {type: object, properties: {error: {type: string}}}}}}
   schemas:
     Login: {type: object, properties: {username: {type: string}, password: {type: string}, totp: {type: string}}}
-    UserSave: {type: object, properties: {role: {type: string, enum: [readonly, operator, admin]}, password: {type: string}, disabled: {type: boolean}, reset_totp: {type: boolean}}}
+    UserSave: {type: object, properties: {role: {type: string, enum: [readonly, operator, admin]}, password: {type: string}, disabled: {type: boolean}, reset_totp: {type: boolean}, reset_identity: {type: boolean}}}
     Settings:
       type: object
       properties:

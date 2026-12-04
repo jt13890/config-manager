@@ -17,6 +17,15 @@ services:
       CM_PUBLIC_URL: ${CM_PUBLIC_URL:-https://localhost:8443}
       CM_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
       CM_RELEASE_PUBKEY: ${CM_RELEASE_PUBKEY:-}
+      # Single sign-on, off while the issuer is empty. See README.md.
+      CM_OIDC_ISSUER: ${CM_OIDC_ISSUER:-}
+      CM_OIDC_CLIENT_ID: ${CM_OIDC_CLIENT_ID:-}
+      CM_OIDC_CLIENT_SECRET: ${CM_OIDC_CLIENT_SECRET:-}
+      CM_OIDC_REDIRECT_URL: ${CM_OIDC_REDIRECT_URL:-}
+      CM_OIDC_NAME: ${CM_OIDC_NAME:-}
+      CM_OIDC_ADMIN_GROUPS: ${CM_OIDC_ADMIN_GROUPS:-}
+      CM_OIDC_OPERATOR_GROUPS: ${CM_OIDC_OPERATOR_GROUPS:-}
+      CM_OIDC_READONLY_GROUPS: ${CM_OIDC_READONLY_GROUPS:-}
     secrets: [admin_password]
     ports:
       - "${CM_AGENT_BIND:-0.0.0.0}:${CM_AGENT_PORT:-8443}:8443"

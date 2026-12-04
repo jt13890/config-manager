@@ -69,8 +69,38 @@ Every variable also accepts `NAME_FILE` (except `CM_ADMIN_TLS_KEY`, which is a p
 | `CM_RELEASE_PUBKEY` | verify release uploads |
 | `CM_TRUSTED_PROXIES` | empty (proxy header refused) |
 | `CM_POLL_SECONDS`, `CM_AGENT_CERT_LIFETIME` | `5`, `720h` |
+| `CM_OIDC_*` | off; see below |
 
 `/livez`, `/readyz` and `/metrics` are on the ops listener.
+
+### Single sign-on (OIDC)
+
+Optional. Local sign-in keeps working, also while the provider is down.
+
+| Variable | Meaning |
+|---|---|
+| `CM_OIDC_ISSUER` | issuer URL, exactly as the provider states it; setting it turns OIDC on |
+| `CM_OIDC_CLIENT_ID`, `CM_OIDC_CLIENT_SECRET` | the registered client (`_FILE` works) |
+| `CM_OIDC_REDIRECT_URL` | `https://<admin address>:8444/api/oidc/callback` |
+| `CM_OIDC_ADMIN_GROUPS`, `CM_OIDC_OPERATOR_GROUPS`, `CM_OIDC_READONLY_GROUPS` | comma-separated groups granting each role; at least one is required |
+| `CM_OIDC_NAME` | label on the sign-in page |
+| `CM_OIDC_SCOPES` | `openid profile email` |
+| `CM_OIDC_USERNAME_CLAIM`, `CM_OIDC_GROUPS_CLAIM` | `preferred_username`, `groups` |
+| `CM_OIDC_CA_FILE` | extra CA, if the provider's certificate is private |
+
+The provider must use https, support the authorization code flow, sign ID tokens
+with **RS256 or ES256**, and put the username and groups **in the ID token**
+(the userinfo endpoint is not called). With authentik: create an OAuth2/OpenID
+provider with a signing key selected (without one it signs with HS256, which is
+refused), add the redirect URL, keep "include claims in id_token" on, and use
+`https://<authentik>/application/o/<slug>/` as the issuer, with the final slash.
+These authentik steps have not been tried against a real authentik.
+
+Accounts appear as `oidc:<username>` and are tied to the provider's subject.
+Roles are refreshed at each sign-in; sessions last 12 hours, so to cut someone
+off at once, disable the account (`PUT /api/users/oidc:<name>`). If the provider
+is rebuilt and subjects change, send `"reset_identity": true` the same way.
+Second factors are the provider's job; local TOTP does not apply.
 
 ## Enroll a host
 
@@ -204,6 +234,7 @@ agent whose certificate they have seen.
 | Compromised server | cannot ship unsigned agent binaries; agents only write paths their modules own | **it controls the managed services.** HAProxy and SSSD settings can lead to code execution or logins on hosts, so treat the server as root-equivalent. It can also read all secrets, and set `allow_downgrade` to install an older, validly signed agent |
 | Malicious update | Ed25519 key built into the agent; signed version must match; hash and size checked; automatic rollback | whoever holds the signing key (including via a compromised GitHub account or workflow) owns the fleet. Protect the `release` environment, or sign offline |
 | Spoofed proxy identity header | refused unless from `CM_TRUSTED_PROXIES`; certificate chain re-checked | a broad trusted range, or a compromised proxy, allows impersonation with observed (public) certificates |
+| Compromised identity provider | local accounts are separate; the provider can only grant the mapped roles | whoever controls it, or the mapped groups, gets those roles, up to admin |
 | Database theft | secrets sealed with a key kept on another volume; passwords argon2id; tokens hashed | raw config files are stored in clear, so put passwords in secrets, not in file text |
 
 ## Limits
@@ -215,7 +246,7 @@ agent whose certificate they have seen.
   values get through; a config SSSD cannot start with is rolled back.
 - When importing an existing `sssd.conf`, replace the bind password with a secret
   reference and check that no comment still contains it.
-- No OIDC. No automatic import from GitHub releases: upload the archive.
+- No automatic import from GitHub releases: upload the archive.
 - Records are JSON documents in one SQL table. Run one server instance.
 - The server checks template and SSSD INI syntax only; HAProxy is validated on hosts.
 - Under OpenRC the agent runs as full root; only the systemd unit drops capabilities.

@@ -98,5 +98,8 @@ api/openapi.yaml  docs/  Makefile  README.md  SECURITY.md  LICENSE (MIT)  TEST_R
 - Storage: JSON documents in one SQL table behind the `store.Store` interface,
   shared by SQLite and PostgreSQL, in place of one table per record type.
 - Release import is by upload only; fetching from a GitHub release URL is not built.
-- OIDC (optional in the brief) is not built.
+- OIDC was added after the first version: authorization code flow with PKCE,
+  RS256 or ES256 ID tokens, written on the standard library. Two short-lived
+  `__Host-` cookies carry a sign-in across the redirects; the API still takes
+  only bearer tokens.
 - The toolchain is Go 1.27.4, supplied by the repository owner.

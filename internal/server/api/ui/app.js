@@ -32,6 +32,10 @@ function login() {
   nav.hidden = true;
   show(form('Sign in', async d => { token = (await api('POST', '/api/login', d)).token; sessionStorage.setItem('token', token); start(); },
     field('username', {autocomplete: 'username'}), field('password', {type: 'password', autocomplete: 'current-password'}), field('totp', {inputmode: 'numeric', placeholder: 'TOTP code, if enabled'})));
+  run(async () => {
+    const sso = await api('GET', '/api/oidc');
+    if (sso.enabled && !token) main.append(el('p', null, el('a', {href: '/api/oidc/login'}, 'Sign in with ' + sso.name)));
+  })();
 }
 
 const pages = {
@@ -44,7 +48,7 @@ const pages = {
   async Configs() {
     const configs = await api('GET', '/api/configs');
     show(el('h2', null, 'Configs'), table(['Service', 'Path', 'Assigned to', 'Version', ''], configs.filter(c => !c.deleted).map(c => [
-      c.service, c.path, c.scope + ' ' + c.target, c.latest, button('History', () => history(c))])),
+      c.service, c.path, c.scope + ' ' + c.target, c.latest, button('History', () => configHistory(c))])),
       el('h3', null, 'New version'), editor({}, ''));
   },
   async Deployments() {
@@ -82,11 +86,11 @@ function editor(c, content) {
     pages.Configs();
   }, service, field('path', {value: c.path || '/etc/haproxy/haproxy.cfg'}), scope, field('target', {value: c.target || ''}), el('label', null, tpl, ' template'), area, field('comment'));
 }
-async function history(c) {
+async function configHistory(c) {
   const v = await api('GET', `/api/configs/${c.id}/versions`), out = el('pre');
   show(el('h2', null, `${c.path} (${c.scope} ${c.target})`), table(['Version', 'When', 'Who', 'Comment', ''], v.map(x => [x.number, x.time, x.author, x.comment, el('span', null,
     button('Diff with previous', async () => { out.textContent = x.number > 1 ? (await api('GET', `/api/configs/${c.id}/diff?from=${x.number - 1}&to=${x.number}`)).diff : x.content; }),
-    button('Roll back to this', async () => { await api('POST', `/api/configs/${c.id}/rollback`, {version: x.number}); history(c); }))])),
+    button('Roll back to this', async () => { await api('POST', `/api/configs/${c.id}/rollback`, {version: x.number}); configHistory(c); }))])),
     out, el('h3', null, 'Edit'), editor({...c, template: v[0]?.template}, v[0]?.content || ''));
 }
 async function host(id) {
@@ -105,4 +109,23 @@ function start() {
   nav.replaceChildren(...Object.keys(pages).map(n => button(n, pages[n])), button('Sign out', async () => { await api('POST', '/api/logout'); token = null; sessionStorage.clear(); login(); }));
   run(pages.Hosts)();
 }
-start();
+const ssoErrors = {
+  unavailable: 'The identity provider cannot be reached. Local sign-in still works.',
+  expired: 'That sign-in expired or was not started in this browser. Try again.',
+  provider: 'The identity provider did not sign you in.',
+  failed: 'Single sign-on failed. The server log says why.',
+  username: 'Your account has no usable username.',
+  denied: 'This account may not sign in. Ask an administrator.',
+  norole: 'None of your groups grants access.',
+};
+// Single sign-on comes back here with a note in the URL fragment.
+async function boot() {
+  const note = location.hash.slice(1);
+  if (note) history.replaceState(null, '', location.pathname);
+  if (note === 'oidc') {
+    await run(async () => { token = (await api('POST', '/api/oidc/session', {})).token; sessionStorage.setItem('token', token); })();
+  }
+  start();
+  if (note.startsWith('oidc-error=')) msg.textContent = ssoErrors[note.slice('oidc-error='.length)] || ssoErrors.failed;
+}
+boot();

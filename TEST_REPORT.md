@@ -1,5 +1,26 @@
 # Test report
 
+The sections after "Update, 2026-12-04" describe the first version (up to commit
+dada7f0). Where they differ, the update is newer.
+
+## Update, 2026-12-04: SSSD on Alpine, and OIDC
+
+| Check | Where | Result |
+|---|---|---|
+| Cause of the Alpine SSSD failure | read-only inspection of a real postmarketOS ("nura edge", armv7) host with sssd 2.11.1; Alpine's APKBUILD | `sssctl config-check` fails there too: the package build removes `/usr/share`, including the schema. SSSD itself was running |
+| Fallback check, and that it applies only when the schema is missing | sandbox unit test | Passed |
+| install.sh accepts `ID=nura ID_LIKE=alpine`, refuses an unknown system | sandbox e2e (shims) | Passed |
+| SSSD apply and bad-config refusal on real OpenRC | GitHub `integration.yml` | see the latest run |
+| Config Manager on the real nura host | | **Not run**: nothing was installed or changed there |
+| OIDC token checks: RS256, ES256, and 15 kinds of bad token | sandbox, stand-in provider written for the test | Passed |
+| OIDC sign-in flow: roles, demotion, takeover by reused username, forged state, one-time hand-off, disabling OIDC | sandbox, stand-in provider | Passed |
+| Sign-in, config history and sign-out in headless Chromium, provider on another host name | sandbox, stand-in provider, temporary test not kept in the repository | Failed first: a UI function named `history` hid `window.history`; renamed; passed |
+| OIDC against a real provider product (authentik or other) | | **Not run**: installing an npm provider package for this was blocked by the session's permission check |
+
+OIDC token verification is written on the Go standard library, not a maintained
+OIDC library, which is a reason to review it and to test it against your provider.
+
+
 Dates: 2026-12-02 to 2026-12-04. Two places ran tests:
 
 - **Sandbox**: Ubuntu 24.04.5 x86_64 VM, kernel 6.18, 2 CPUs, root, no running

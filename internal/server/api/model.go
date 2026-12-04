@@ -30,6 +30,9 @@ type User struct {
 	TOTPPending string `json:"totp_pending,omitempty"` // sealed, awaiting confirmation
 	TOTPCounter int64  `json:"totp_counter,omitempty"`
 	Disabled    bool   `json:"disabled,omitempty"`
+	// Subject ties an identity provider account to issuer and subject. Such
+	// accounts have no password; their role comes from the provider.
+	Subject string `json:"subject,omitempty"`
 }
 
 type Session struct {

@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,7 +21,9 @@ import (
 	"time"
 
 	"github.com/jt13890/config-manager/internal/server/api"
+	"github.com/jt13890/config-manager/internal/server/auth"
 	"github.com/jt13890/config-manager/internal/server/ca"
+	"github.com/jt13890/config-manager/internal/server/oidc"
 	"github.com/jt13890/config-manager/internal/server/secrets"
 	"github.com/jt13890/config-manager/internal/server/store"
 	"github.com/jt13890/config-manager/internal/shared/signing"
@@ -104,6 +107,9 @@ func open(ctx context.Context, log *slog.Logger) (*api.Server, *ca.CA, *config, 
 			return nil, nil, c, nil, fmt.Errorf("CM_AGENT_CERT_LIFETIME: %w", err)
 		}
 	}
+	if opts.OIDC, err = openOIDC(c); err != nil {
+		return nil, nil, c, nil, fmt.Errorf("single sign-on: %w", err)
+	}
 	if err := errors.Join(c.errs...); err != nil {
 		return nil, nil, c, nil, err
 	}
@@ -111,6 +117,53 @@ func open(ctx context.Context, log *slog.Logger) (*api.Server, *ca.CA, *config, 
 		return nil, nil, c, nil, fmt.Errorf("database: %w", err)
 	}
 	return api.New(opts), authority, c, opts.Store.Close, nil
+}
+
+func list(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// openOIDC returns nil unless CM_OIDC_ISSUER is set.
+func openOIDC(c *config) (*oidc.Provider, error) {
+	issuer := c.get("CM_OIDC_ISSUER", "")
+	if issuer == "" {
+		return nil, nil
+	}
+	conf := oidc.Config{
+		Issuer: issuer, ClientID: c.get("CM_OIDC_CLIENT_ID", ""), ClientSecret: c.get("CM_OIDC_CLIENT_SECRET", ""),
+		RedirectURL: c.get("CM_OIDC_REDIRECT_URL", ""), Name: c.get("CM_OIDC_NAME", ""),
+		Scopes:        strings.Fields(c.get("CM_OIDC_SCOPES", "")),
+		UsernameClaim: c.get("CM_OIDC_USERNAME_CLAIM", ""), GroupsClaim: c.get("CM_OIDC_GROUPS_CLAIM", ""),
+		// Group names may contain spaces, so only commas separate them.
+		Groups: map[string][]string{
+			auth.Admin:    list(c.get("CM_OIDC_ADMIN_GROUPS", "")),
+			auth.Operator: list(c.get("CM_OIDC_OPERATOR_GROUPS", "")),
+			auth.ReadOnly: list(c.get("CM_OIDC_READONLY_GROUPS", "")),
+		},
+	}
+	if file := os.Getenv("CM_OIDC_CA_FILE"); file != "" {
+		pem, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil {
+			return nil, err
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("%s holds no certificate", file)
+		}
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
+		conf.Client = &http.Client{Transport: t}
+	}
+	return oidc.New(conf)
 }
 
 func healthcheck() error {
