@@ -1,0 +1,203 @@
+openapi: 3.0.3
+info:
+  title: Config Manager API
+  version: "1"
+  description: >
+    Admin operations are served on the admin port (default 8444) and use a bearer
+    session token. Agent operations are served on the agent port (default 8443)
+    and use mutual TLS (a client certificate issued at enrollment), except
+    enrollment, the CA bundle and release downloads. Health and metrics are on
+    the ops listener (default 127.0.0.1:8081). Errors are {"error": "..."}.
+    The role named in each summary is the minimum required.
+security:
+  - session: []
+paths:
+  /api/login:
+    post:
+      summary: Sign in
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Login"}}}}
+      responses: {"200": {description: Session token and role}, default: {$ref: "#/components/responses/Error"}}
+  /api/logout:
+    post: {summary: Sign out (readonly), responses: {"200": {description: OK}}}
+  /api/me:
+    get: {summary: Current user (readonly), responses: {"200": {description: User}}}
+  /api/me/totp:
+    post: {summary: Begin TOTP setup (readonly), responses: {"200": {description: Secret and otpauth URL}}}
+  /api/me/totp/confirm:
+    post:
+      summary: Confirm TOTP setup (readonly)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {code: {type: string}}}}}}
+      responses: {"200": {description: OK}}
+  /api/users:
+    get: {summary: List users (admin), responses: {"200": {description: Users}}}
+  /api/users/{name}:
+    parameters: [{name: name, in: path, required: true, schema: {type: string}}]
+    put:
+      summary: Create or change a user (admin)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/UserSave"}}}}
+      responses: {"200": {description: OK}}
+  /api/tokens:
+    get: {summary: List enrollment tokens (admin), responses: {"200": {description: Tokens without secrets}}}
+    post:
+      summary: Create a one-time enrollment token (admin)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {group: {type: string}, ttl_seconds: {type: integer}}}}}}
+      responses: {"200": {description: "token, expires, ca_fingerprint, server"}}
+  /api/hosts:
+    get: {summary: List hosts and their last status (readonly), responses: {"200": {description: Hosts}}}
+  /api/hosts/{id}:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get: {summary: "Host detail and desired state, hashes only (readonly)", responses: {"200": {description: Host}}}
+    put:
+      summary: Replace group and all host settings (operator; allow_downgrade needs admin)
+      requestBody: {required: true, content: {application/json: {schema: {allOf: [{$ref: "#/components/schemas/Settings"}, {type: object, properties: {group: {type: string}, hold: {type: boolean}}}]}}}}
+      responses: {"200": {description: Host}}
+  /api/hosts/{id}/revoke:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    post: {summary: Revoke an agent (admin), responses: {"200": {description: Host}}}
+  /api/hosts/{id}/clear-cache:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    post:
+      summary: Request one SSSD cache clear (operator)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {service: {type: string, enum: [sssd]}}}}}}
+      responses: {"200": {description: Host}}
+  /api/groups:
+    get: {summary: List groups (readonly), responses: {"200": {description: Groups}}}
+  /api/groups/{name}:
+    parameters: [{name: name, in: path, required: true, schema: {type: string}}]
+    put:
+      summary: Create or replace a group (operator)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Settings"}}}}
+      responses: {"200": {description: Group}}
+  /api/configs:
+    get: {summary: List assignments (readonly), responses: {"200": {description: Assignments}}}
+    post:
+      summary: Save a new immutable version (operator)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/ConfigSave"}}}}
+      responses: {"200": {description: "id and version"}}
+  /api/configs/{id}:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    delete: {summary: "Unassign; files stay on hosts (operator)", responses: {"200": {description: Assignment}}}
+  /api/configs/{id}/versions:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get: {summary: Version history (readonly), responses: {"200": {description: Versions}}}
+  /api/configs/{id}/diff:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      summary: Line diff of two versions (readonly)
+      parameters:
+        - {name: from, in: query, required: true, schema: {type: integer}}
+        - {name: to, in: query, required: true, schema: {type: integer}}
+      responses: {"200": {description: Diff}}
+  /api/configs/{id}/rollback:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    post:
+      summary: Publish a copy of an old version (operator)
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {version: {type: integer}}}}}}
+      responses: {"200": {description: "id and version"}}
+  /api/secrets:
+    get: {summary: "List secret names; values are never returned (operator)", responses: {"200": {description: Names}}}
+    put:
+      summary: Set a secret; an empty value deletes it (operator)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Secret"}}}}
+      responses: {"200": {description: OK}}
+  /api/deployments:
+    get:
+      summary: Apply results, newest first (readonly)
+      parameters: [{name: host, in: query, required: false, schema: {type: string}}]
+      responses: {"200": {description: Results}}
+  /api/audit:
+    get: {summary: "Audit log, newest first (operator)", responses: {"200": {description: Entries}}}
+  /api/releases:
+    get: {summary: List agent releases (readonly), responses: {"200": {description: Manifests}}}
+    post:
+      summary: Import a release archive (admin)
+      requestBody: {required: true, content: {application/gzip: {schema: {type: string, format: binary}}}}
+      responses: {"200": {description: Manifest}}
+  /api/rollout:
+    get: {summary: Global agent version target (readonly), responses: {"200": {description: Rollout}}}
+    put:
+      summary: Set the global agent version (operator; downgrade needs admin)
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Rollout"}}}}
+      responses: {"200": {description: Rollout}}
+  /v1/ca:
+    get: {summary: "Agent port. CA bundle in PEM; verify its fingerprint", security: [], responses: {"200": {description: PEM}}}
+  /v1/releases/{version}/{file}:
+    parameters:
+      - {name: version, in: path, required: true, schema: {type: string}}
+      - {name: file, in: path, required: true, schema: {type: string}}
+    get: {summary: "Agent port. Release file; verify its signature", security: [], responses: {"200": {description: File}}}
+  /v1/enroll:
+    post:
+      summary: "Agent port. Exchange a one-time token for a certificate"
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {token: {type: string}, hostname: {type: string}, csr: {type: string}}}}}}
+      responses: {"200": {description: "agent_id, certificate, ca"}}
+  /v1/checkin:
+    post:
+      summary: "Agent port, mTLS. Report state and long-poll for desired state"
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/CheckinRequest"}}}}
+      responses: {"200": {description: "revision, services, poll_seconds, renew, update"}}
+  /v1/renew:
+    post:
+      summary: "Agent port, mTLS. Rotate the client certificate"
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {csr: {type: string}}}}}}
+      responses: {"200": {description: "agent_id, certificate, ca"}}
+  /v1/blobs/{sha}:
+    parameters: [{name: sha, in: path, required: true, schema: {type: string}}]
+    get: {summary: "Agent port, mTLS. Content in this host's desired state", security: [], responses: {"200": {description: Content}}}
+  /livez:
+    get: {summary: Ops listener. Liveness, security: [], responses: {"200": {description: OK}}}
+  /readyz:
+    get: {summary: Ops listener. Readiness, security: [], responses: {"200": {description: OK}, "503": {description: Not ready}}}
+  /metrics:
+    get: {summary: Ops listener. Prometheus metrics, security: [], responses: {"200": {description: Text format}}}
+components:
+  securitySchemes:
+    session: {type: http, scheme: bearer}
+  parameters:
+    id: {name: id, in: path, required: true, schema: {type: string}}
+  responses:
+    Error: {description: Error, content: {application/json: {schema: {type: object, properties: {error: {type: string}}}}}}
+  schemas:
+    Login: {type: object, properties: {username: {type: string}, password: {type: string}, totp: {type: string}}}
+    UserSave: {type: object, properties: {role: {type: string, enum: [readonly, operator, admin]}, password: {type: string}, disabled: {type: boolean}, reset_totp: {type: boolean}}}
+    Settings:
+      type: object
+      properties:
+        vars: {type: object, additionalProperties: {type: string}}
+        drift_policy: {type: string, enum: ["", alert, overwrite]}
+        dry_run: {type: boolean, nullable: true}
+        health_tcp: {type: object, additionalProperties: {type: array, items: {type: string}}}
+        agent_version: {type: string}
+        allow_downgrade: {type: boolean}
+    ConfigSave:
+      type: object
+      properties:
+        service: {type: string, enum: [haproxy, sssd]}
+        path: {type: string}
+        scope: {type: string, enum: [group, host]}
+        target: {type: string}
+        content: {type: string}
+        template: {type: boolean}
+        absent: {type: boolean}
+        comment: {type: string}
+    Secret: {type: object, properties: {scope: {type: string}, target: {type: string}, name: {type: string}, value: {type: string}}}
+    Rollout: {type: object, properties: {agent_version: {type: string}, allow_downgrade: {type: boolean}}}
+    CheckinRequest:
+      type: object
+      properties:
+        hostname: {type: string}
+        os: {type: string}
+        os_version: {type: string}
+        arch: {type: string}
+        init: {type: string}
+        agent_version: {type: string}
+        service_versions: {type: object, additionalProperties: {type: string}}
+        files: {type: object, additionalProperties: {type: string}}
+        drift: {type: array, items: {type: object}}
+        results: {type: array, items: {type: object}}
+        revision: {type: string}
+        wait_seconds: {type: integer}

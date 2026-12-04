@@ -92,3 +92,11 @@ deploy/{docker,compose,proxy,systemd,openrc}/  scripts/install.sh
 test/{e2e,shims,integration}/
 api/openapi.yaml  docs/  Makefile  README.md  SECURITY.md  LICENSE (MIT)  TEST_REPORT.md
 ```
+
+## 7. Changes made while building
+
+- Storage: JSON documents in one SQL table behind the `store.Store` interface,
+  shared by SQLite and PostgreSQL, in place of one table per record type.
+- Release import is by upload only; fetching from a GitHub release URL is not built.
+- OIDC (optional in the brief) is not built.
+- The toolchain is Go 1.27.4, supplied by the repository owner.

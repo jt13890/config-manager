@@ -1,27 +1,231 @@
 # Config Manager
 
-Centralized configuration management for Linux services: a server (Docker) and a
-pull-only agent (systemd or OpenRC). HAProxy and SSSD are the first modules.
+Centralized configuration management for Linux services. A server (Docker) holds
+versioned configs; an agent (a static binary under systemd or OpenRC) pulls them,
+validates them with the host's own tools, applies them safely and reports back.
+HAProxy and SSSD are included. Read [TEST_REPORT.md](TEST_REPORT.md) before
+relying on it: it says what has and has not been verified.
 
-**Status: in development. Not usable yet, because the server has not been written.**
+- Design: [docs/DESIGN.md](docs/DESIGN.md), architecture below
+- API: [api/openapi.yaml](api/openapi.yaml)
 
-| Phase | State |
+```mermaid
+flowchart LR
+  Admin -- HTTPS 8444 --> S
+  subgraph S[server container]
+    UI[UI and admin API] --- DB[(SQLite or PostgreSQL)]
+    AG[agent port 8443] --- DB
+    CA[internal CA] --- AG
+  end
+  A[agent on host] -- poll, mutual TLS --> AG
+  A --> M{module} --> V[validate] --> W[swap files] --> H[reload and health check]
+  H -- failure --> R[restore backup]
+```
+
+## Run the server
+
+```sh
+git clone https://github.com/jt13890/config-manager && cd config-manager/deploy/compose
+mkdir -p secrets
+openssl rand -base64 24 > secrets/admin_password    # first administrator: admin
+openssl rand -hex 24 > secrets/db_password          # PostgreSQL only
+chmod 755 secrets && chmod 644 secrets/*            # the container runs as uid 65532
+export CM_SERVER_NAMES=cm.example.com,localhost,127.0.0.1
+export CM_PUBLIC_URL=https://cm.example.com:8443
+export CM_RELEASE_PUBKEY=...                        # see "Releases"
+docker compose up -d --build
+```
+
+Keep the parent directory of `secrets/` private. Until a release is published to
+`ghcr.io`, `--build` builds the image locally.
+
+| Variant | Command |
 |---|---|
-| 1. Design | done, see [docs/DESIGN.md](docs/DESIGN.md) |
-| 2. Agent core | written and tested against a test-double server |
-| 4. HAProxy and SSSD modules | written; validators tested against real tools |
-| 3, 5, 6, 7. Server, self-update, UI/packaging, end-to-end | not started |
+| SQLite | `docker compose up -d` |
+| PostgreSQL | `docker compose -f compose.yaml -f compose.postgres.yaml up -d` |
+| Behind HAProxy (TLS passthrough) | `docker compose -f compose.yaml -f compose.proxy.yaml up -d` |
+
+The UI is at `https://cm.example.com:8444`, bound to 127.0.0.1 unless
+`CM_ADMIN_BIND` says otherwise. Its certificate comes from the internal CA
+(`docker compose exec server config-manager-server ca-cert`); set
+`CM_ADMIN_TLS_CERT` and `CM_ADMIN_TLS_KEY` to use your own. Turn on TOTP with
+`POST /api/me/totp`, then `/api/me/totp/confirm` (there is no UI page for it).
+
+### Settings
+
+Every variable also accepts `NAME_FILE` (except `CM_ADMIN_TLS_KEY`, which is a path).
+
+| Variable | Default |
+|---|---|
+| `CM_DATA_DIR` | `/data` |
+| `CM_DB_DRIVER` | `sqlite` or `postgres` |
+| `CM_DB_PATH` | `$CM_DATA_DIR/db/config-manager.db` |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSLMODE` | PostgreSQL; sslmode `require` |
+| `CM_CA_DIR`, `CM_SECRET_KEY_FILE`, `CM_RELEASES_DIR` | under `CM_DATA_DIR` |
+| `CM_AGENT_LISTEN`, `CM_ADMIN_LISTEN`, `CM_OPS_LISTEN` | `:8443`, `:8444`, `127.0.0.1:8081` |
+| `CM_SERVER_NAMES` | `localhost,127.0.0.1` |
+| `CM_PUBLIC_URL` | agent URL shown with new tokens |
+| `CM_ADMIN_USER`, `CM_ADMIN_PASSWORD` | `admin`; used only when no user exists |
+| `CM_RELEASE_PUBKEY` | verify release uploads |
+| `CM_TRUSTED_PROXIES` | empty (proxy header refused) |
+| `CM_POLL_SECONDS`, `CM_AGENT_CERT_LIFETIME` | `5`, `720h` |
+
+`/livez`, `/readyz` and `/metrics` are on the ops listener.
+
+## Enroll a host
+
+Create a token (UI "Enroll", or `POST /api/tokens`). It works once and expires.
+On the host, as root, with `curl` and `openssl` 3 installed, copy
+`scripts/install.sh` from this repository (not from your server) and run:
+
+```sh
+read -rs CM_ENROLL_TOKEN && export CM_ENROLL_TOKEN
+sh install.sh --server https://cm.example.com:8443 --ca-fingerprint HEX \
+  --release-key "$CM_RELEASE_PUBKEY" --version 1.0.0
+```
+
+The version must already be uploaded to the server. Agent state is in
+`/var/lib/config-manager`; extra flags go in `CM_AGENT_OPTS`
+(`/etc/default/config-manager-agent`, or `/etc/conf.d/config-manager-agent`).
+
+## Manage configs
+
+Assign a file to a group or a host; a host assignment wins. Templates use Go
+`text/template`: `{{.Host.Hostname}}`, `{{.Vars.name}}`, `{{secret "name"}}`.
+Every save is a new version with diff and rollback. Group and host settings:
+
+| Setting | Meaning |
+|---|---|
+| `drift_policy` | `alert` (default) or `overwrite` |
+| `dry_run` | validate on the host without applying |
+| `health_tcp` | per service `host:port` list that must accept connections after apply |
+| `vars` | template variables |
+
+Saving settings replaces all of them. Unassigning a config never deletes the file
+on hosts.
+
+**Set `health_tcp` for HAProxy.** A reload can report success while the new
+configuration fails to serve; the port check is what catches that.
+
+Files in `/etc/haproxy/conf.d/` only take effect if the host's service loads that
+directory (for example `EXTRAOPTS="-f /etc/haproxy/conf.d"` in
+`/etc/default/haproxy` on Debian and Ubuntu). The installer does not change this.
+
+## Releases, remote update and rollback
+
+One time: `make keys` on a trusted machine. In GitHub, create an environment
+named `release` with required reviewers, add the contents of `keys/release.key`
+as its secret `CM_RELEASE_PRIVATE_KEY`, and add `keys/release.pub` as the
+repository variable `CM_RELEASE_PUBKEY`. Keep an offline copy of the key.
+
+Per release: push a tag `vX.Y.Z`. The workflow builds and signs the agents,
+publishes a GitHub release and pushes the server image. (Offline instead:
+`make release VERSION=1.1.0`.) Upload the archive to your server:
+
+```sh
+curl --cacert ca.crt -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/gzip' \
+  --data-binary @config-manager-release-1.1.0.tar.gz https://cm.example.com:8444/api/releases
+```
+
+Target it globally (`PUT /api/rollout`), per group or per host (`agent_version`);
+host beats group beats global. `hold: true` freezes a host. An older version is
+refused unless an admin sets `allow_downgrade`.
+
+The agent verifies signature and hash, keeps the old binary as `.bak`, swaps and
+restarts. If the new version does not check in within 3 minutes, or keeps
+restarting, the old one is restored and the failure reported. That release is not
+retried. To go back deliberately, target the older version with
+`allow_downgrade`.
+
+## Upgrade, back up and restore the server
+
+Upgrade: back up, then `docker compose pull && docker compose up -d`.
+
+| Volume | Holds | If lost |
+|---|---|---|
+| `db` | all records (SQLite) | configs, hosts, audit log gone |
+| `ca` | CA key and certificates | every agent must re-enroll |
+| `keys` | secrets encryption key | stored secrets and TOTP unreadable |
+| `releases` | signed agent releases | upload them again |
+
+```sh
+docker compose stop server
+for v in db ca keys releases; do
+  docker run --rm -v config-manager_$v:/v:ro -v "$PWD/backup:/b" alpine tar -C /v -czf /b/$v.tar.gz .
+done
+docker compose start server
+```
+
+Restore into empty volumes with the server stopped:
+`docker run --rm -v config-manager_ca:/v -v "$PWD/backup:/b" alpine tar -C /v -xzf /b/ca.tar.gz`
+(and likewise for the others). With PostgreSQL, use `pg_dump` for the database
+instead of the `db` volume. Store the `keys` backup apart from the database.
+
+## Internal CA: persistence and rotation
+
+The CA is created on first start in the `ca` volume and survives container
+re-creation. `docker compose down -v` destroys it. Rotate in three steps,
+restarting the server after each:
+
+```sh
+docker compose exec server config-manager-server ca-rotate prepare   # agents learn the new CA
+docker compose restart server
+# wait until every active host has checked in and renewed
+docker compose exec server config-manager-server ca-rotate activate  # new CA signs
+docker compose restart server
+# wait for renewal again
+docker compose exec server config-manager-server ca-rotate retire    # drop the old CA
+docker compose restart server
+```
+
+A host offline through the whole rotation must re-enroll. New enrollments use the
+new fingerprint after `activate`.
+
+## Reverse proxy
+
+**Mode a, TLS passthrough (preferred):**
+[haproxy-passthrough.cfg](deploy/proxy/haproxy-passthrough.cfg). Nothing to
+configure on the server.
+
+**Mode b, TLS termination:**
+[haproxy-terminate.cfg](deploy/proxy/haproxy-terminate.cfg). The proxy verifies
+the client certificate and forwards it in `X-CM-Client-Cert`. Set
+`CM_TRUSTED_PROXIES` to the proxy's address only. The server re-checks the chain,
+refuses the header from any other address, and ignores TLS client certificates
+from the proxy itself. Anyone who controls the proxy address can impersonate any
+agent whose certificate they have seen.
+
+## Threat model
+
+| Threat | What limits it | What remains |
+|---|---|---|
+| Stolen enrollment token | single use, expiry (1 h default), stored hashed, audited; CA fingerprint pinning stops interception | whoever uses it first enrolls a host into its group and receives that group's configs **and secrets**. Use short lifetimes and watch for unknown hosts |
+| Stolen agent key | revocation is checked on every request; 30-day certificates | until revoked, the thief reads that host's configs and secrets |
+| Compromised server | cannot ship unsigned agent binaries; agents only write paths their modules own | **it controls the managed services.** HAProxy and SSSD settings can lead to code execution or logins on hosts, so treat the server as root-equivalent. It can also read all secrets, and set `allow_downgrade` to install an older, validly signed agent |
+| Malicious update | Ed25519 key built into the agent; signed version must match; hash and size checked; automatic rollback | whoever holds the signing key (including via a compromised GitHub account or workflow) owns the fleet. Protect the `release` environment, or sign offline |
+| Spoofed proxy identity header | refused unless from `CM_TRUSTED_PROXIES`; certificate chain re-checked | a broad trusted range, or a compromised proxy, allows impersonation with observed (public) certificates |
+| Database theft | secrets sealed with a key kept on another volume; passwords argon2id; tokens hashed | raw config files are stored in clear, so put passwords in secrets, not in file text |
+
+## Limits
+
+- No OIDC. No automatic import from GitHub releases: upload the archive.
+- Records are JSON documents in one SQL table. Run one server instance.
+- The server checks template and SSSD INI syntax only; HAProxy is validated on hosts.
+- Under OpenRC the agent runs as full root; only the systemd unit drops capabilities.
+- Error messages from validators are redacted line by line for password-like
+  names; this is a safety net, not a guarantee.
 
 ## Develop
 
-    make build vet test   # tests that need haproxy or sssctl skip if absent
-    make agents           # static linux/amd64 and linux/armv7 binaries in dist/
-    make smoke-arm        # needs qemu-arm-static
+    make build vet test        # unit tests (set CM_TEST_POSTGRES for PostgreSQL)
+    make e2e                   # real server and agent, shim init and service tools
+    make e2e-arm smoke-arm     # armv7 agent under qemu-arm-static
+    make userland              # Docker: Alpine, Debian and Ubuntu userlands
+    make integration           # Docker: real systemd, OpenRC, HAProxy, SSSD
+    bash test/compose/check.sh # Docker: compose examples
+    make agents servers image
 
-## HAProxy include directory
-
-Files in `/etc/haproxy/conf.d/` only take effect if the host's service definition
-loads that directory (for example `EXTRAOPTS="-f /etc/haproxy/conf.d"` on Debian
-and Ubuntu). The installer does not do this yet.
+To add a service, implement `modules.Module` in `internal/modules/<name>` and add
+it to `internal/modules/registry`.
 
 MIT licensed.
