@@ -83,7 +83,7 @@ declare -A ID
 group() { api PUT "/api/groups/$1" "$2" >/dev/null; }
 publish() { # group service path content
 	api POST /api/configs "$(jq -n --arg g "$1" --arg s "$2" --arg p "$3" --arg c "$4" \
-		'{service:$s,path:$p,scope:"group",target:$g,content:$c}')" >/dev/null
+		'{service:$s,path:$p,scope:"group",target:$g,content:($c+"\n")}')" >/dev/null
 }
 wait_for() { # seconds command...
 	local end=$((SECONDS + $1))
@@ -134,7 +134,12 @@ for h in $HOSTS; do
 	why() { api GET "/api/deployments?host=${ID[$h]}" | jq -r '.[0]|"\(.service) \(.status) \(.message)"' | tr '\n' ' ' | cut -c1-600; }
 
 	publish $h haproxy /etc/haproxy/haproxy.cfg "$(cfg v1)"
-	if wait_for 60 serving $h v1; then pass "$h 2 deliver and reload"; else fail "$h 2 deliver: $(why)"; fi
+	if wait_for 60 serving $h v1; then
+		pass "$h 2 deliver and reload"
+	else
+		fail "$h 2 deliver: $(why)"
+		continue # the following scenarios depend on this one
+	fi
 	publish $h haproxy /etc/haproxy/haproxy.cfg "$(printf 'frontend broken\n  nonsense\n')"
 	if wait_for 60 has_count $h validation_failed 1 && serving $h v1; then pass "$h 3 validation failure"; else fail "$h 3: $(why)"; fi
 	# A reload can report success even though the new listeners are wrong, so the
@@ -151,11 +156,16 @@ for h in $HOSTS; do
 	if x $h sh -c 'command -v sssctl' >/dev/null; then
 		[ "$h" = alpine ] && x $h rc-update add sssd default >/dev/null
 		publish $h sssd /etc/sssd/sssd.conf "$(printf '[sssd]\nservices = nss\ndomains = d\n\n[domain/d]\nid_provider = ldap\nldap_uri = ldap://127.0.0.1\nldap_search_base = dc=example,dc=com\n')"
-		if wait_for 90 sssd_applied $h && [ "$(x $h stat -c '%a %U %G' /etc/sssd/sssd.conf | tr -d '\r')" = "600 root root" ] && running $h sssd; then
-			pass "$h 6 sssd apply"
+		attrs() { x $h stat -c '%a %U %G' /etc/sssd/sssd.conf | tr -d '\r'; }
+		secure() { case $(attrs) in "600 root root" | "640 root root" | "640 root sssd") ;; *) return 1 ;; esac; }
+		if wait_for 90 sssd_applied $h && secure && running $h sssd; then
+			sleep 15 # a rewrite loop would show up as further results
+			n=$(api GET "/api/deployments?host=${ID[$h]}" | jq '[.[]|select(.service=="sssd")]|length')
+			if [ "$n" = 1 ]; then pass "$h 6 sssd apply ($(attrs))"; else fail "$h 6 sssd: applied $n times"; fi
 		else
-			fail "$h 6 sssd: $(why)"
+			fail "$h 6 sssd: attributes '$(attrs)', active=$(running $h sssd >/dev/null 2>&1 && echo yes || echo no): $(why)"
 		fi
+		echo "::notice::$h sssd.conf after start: $(attrs)"
 	else
 		echo "SKIP $h 6 sssd: sssctl is not available"
 	fi

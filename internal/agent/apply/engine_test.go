@@ -26,7 +26,8 @@ func (f *fake) Spec(p string) (modules.Spec, error) {
 	if !strings.HasPrefix(p, "/etc/fake/") || filepath.Clean(p) != p {
 		return modules.Spec{}, errors.New("unmanaged path")
 	}
-	return modules.Spec{Owner: "root", Group: "root", Mode: 0o600, Required: p == path}, nil
+	return modules.Spec{Owner: "root", Group: "root", Mode: 0o600, Required: p == path,
+		Tolerated: []modules.Attr{{Owner: "root", Group: "root", Mode: 0o640}}}, nil
 }
 func (f *fake) Existing(env modules.Env) ([]string, error) {
 	return modules.List(env, path, "/etc/fake/conf.d", ".conf")
@@ -291,5 +292,27 @@ func TestSecretsRedacted(t *testing.T) {
 	out := r.run(r.want("new", ""))
 	if strings.Contains(out.Results[0].Message, "hunter2") {
 		t.Fatal(out.Results[0].Message)
+	}
+}
+
+// A service that loosens the mode on start must not cause a rewrite loop.
+func TestToleratedMode(t *testing.T) {
+	r := newRig(t)
+	d := r.want("new", protocol.DriftOverwrite)
+	r.run(d)
+	if err := os.Chmod(r.m.root+path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if out := r.run(d); len(out.Results) != 0 || len(out.Drift) != 0 || r.m.applies != 1 {
+		t.Fatalf("tolerated mode treated as drift: %+v", out)
+	}
+	if err := os.Chmod(r.m.root+path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := r.run(d); len(out.Drift) != 1 {
+		t.Fatalf("world-readable file not reported: %+v", out)
+	}
+	if st, err := os.Stat(r.m.root + path); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatal("mode not repaired", err)
 	}
 }

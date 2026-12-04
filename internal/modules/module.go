@@ -14,6 +14,15 @@ type Spec struct {
 	Owner, Group string
 	Mode         fs.FileMode
 	Required     bool // may never be removed
+	// Tolerated lists other attributes the service's own unit may set on an
+	// installed file. They are not drift; new files still get the ones above.
+	Tolerated []Attr
+}
+
+// Attr is an ownership and mode combination.
+type Attr struct {
+	Owner, Group string
+	Mode         fs.FileMode
 }
 
 // Env is what a module may use to act on the host.

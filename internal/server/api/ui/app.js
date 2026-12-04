@@ -78,7 +78,7 @@ function editor(c, content) {
   const service = select('service', ['haproxy', 'sssd']), scope = select('scope', ['group', 'host']);
   if (c.service) { service.value = c.service; scope.value = c.scope; }
   return form('Save new version', async d => {
-    await api('POST', '/api/configs', {service: d.service, path: d.path, scope: d.scope, target: d.target, content: area.value, template: tpl.checked, comment: d.comment});
+    await api('POST', '/api/configs', {service: d.service, path: d.path, scope: d.scope, target: d.target, content: area.value.replace(/\n?$/, '\n'), template: tpl.checked, comment: d.comment});
     pages.Configs();
   }, service, field('path', {value: c.path || '/etc/haproxy/haproxy.cfg'}), scope, field('target', {value: c.target || ''}), el('label', null, tpl, ' template'), area, field('comment'));
 }

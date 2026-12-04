@@ -56,21 +56,27 @@ func ids(owner, group string) (int, int, error) {
 	return uid, gid, errors.Join(err1, err2)
 }
 
-// attrsMatch reports whether mode and ownership already match the spec.
+// attrsMatch reports whether mode and ownership satisfy the spec.
 func attrsMatch(path string, spec modules.Spec) bool {
 	st, err := os.Lstat(path)
 	if err != nil {
 		return false
 	}
-	if st.Mode().Perm() != spec.Mode {
-		return false
+	want := append([]modules.Attr{{Owner: spec.Owner, Group: spec.Group, Mode: spec.Mode}}, spec.Tolerated...)
+	for _, a := range want {
+		if st.Mode().Perm() != a.Mode {
+			continue
+		}
+		if os.Geteuid() != 0 {
+			return true // ownership cannot be corrected without root
+		}
+		uid, gid, err := ids(a.Owner, a.Group)
+		sys, ok := st.Sys().(*syscall.Stat_t)
+		if err == nil && ok && int(sys.Uid) == uid && int(sys.Gid) == gid {
+			return true
+		}
 	}
-	if os.Geteuid() != 0 {
-		return true // ownership cannot be corrected without root
-	}
-	uid, gid, err := ids(spec.Owner, spec.Group)
-	sys, ok := st.Sys().(*syscall.Stat_t)
-	return err == nil && ok && int(sys.Uid) == uid && int(sys.Gid) == gid
+	return false
 }
 
 // removeStale deletes temporary files left by a crash. Callers hold the lock.

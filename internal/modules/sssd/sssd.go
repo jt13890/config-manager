@@ -29,7 +29,10 @@ func (Module) Spec(p string) (modules.Spec, error) {
 	if p != Main && !modules.InDir(p, Dir, ".conf") {
 		return modules.Spec{}, fmt.Errorf("sssd does not manage %q", p)
 	}
-	return modules.Spec{Owner: "root", Group: "root", Mode: 0o600, Required: p == Main}, nil
+	return modules.Spec{Owner: "root", Group: "root", Mode: 0o600, Required: p == Main,
+		// Some packaged sssd.service files add group read on every start.
+		// Rewriting the file in response would restart SSSD forever.
+		Tolerated: []modules.Attr{{Owner: "root", Group: "root", Mode: 0o640}, {Owner: "root", Group: "sssd", Mode: 0o640}}}, nil
 }
 
 func (Module) Existing(env modules.Env) ([]string, error) {
