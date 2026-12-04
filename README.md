@@ -208,6 +208,9 @@ agent whose certificate they have seen.
 
 ## Limits
 
+- **SSSD on Alpine does not work yet.** `sssd` is only in Alpine's `edge/testing`
+  repository, and in testing its `sssctl config-check` failed to read its schema
+  file. The agent rejects every SSSD config there and leaves the host unchanged.
 - No OIDC. No automatic import from GitHub releases: upload the archive.
 - Records are JSON documents in one SQL table. Run one server instance.
 - The server checks template and SSSD INI syntax only; HAProxy is validated on hosts.
