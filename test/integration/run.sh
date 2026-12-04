@@ -23,15 +23,22 @@ go run ./cmd/release-sign keygen -out "$W/keys" >/dev/null || { echo "::error::k
 CM_RELEASE_PUBKEY=$(cat "$W/keys/release.pub")
 export CM_RELEASE_PUBKEY
 dc() { docker compose -f test/integration/compose.yaml "$@"; }
+RESULTS=''
+esc() { sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'; }
 cleanup() {
+	[ -z "$RESULTS" ] || echo "::notice title=Integration results::$RESULTS"
 	[ -n "${KEEP:-}" ] || dc down -v >/dev/null 2>&1 || true
 	rm -rf "$W"
 }
 trap cleanup EXIT
 FAILED=0
-pass() { echo "PASS $*"; }
+pass() {
+	echo "PASS $*"
+	RESULTS+="PASS $*%0A"
+}
 fail() {
 	echo "::error::FAIL $*"
+	RESULTS+="FAIL $(echo "$*" | cut -c1-80)%0A"
 	FAILED=1
 }
 
@@ -138,6 +145,10 @@ for h in $HOSTS; do
 		pass "$h 2 deliver and reload"
 	else
 		fail "$h 2 deliver: $(why)"
+		diag=$(
+			x $h sh -c 'systemctl cat haproxy 2>/dev/null | grep -E "^(Exec|Type|Env)"; systemctl status haproxy --no-pager 2>&1 | head -5; journalctl -u haproxy --no-pager -o cat 2>/dev/null | tail -n 25; cat /etc/haproxy/haproxy.cfg | head -12' 2>&1 | cut -c1-220 | esc
+		)
+		echo "::error title=$h haproxy diagnostics::$diag"
 		continue # the following scenarios depend on this one
 	fi
 	publish $h haproxy /etc/haproxy/haproxy.cfg "$(printf 'frontend broken\n  nonsense\n')"
@@ -168,6 +179,7 @@ for h in $HOSTS; do
 		echo "::notice::$h sssd.conf after start: $(attrs)"
 	else
 		echo "SKIP $h 6 sssd: sssctl is not available"
+		RESULTS+="SKIP $h 6 sssd: sssctl is not available%0A"
 	fi
 done
 
