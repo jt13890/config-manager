@@ -9,7 +9,8 @@
 #   3 an invalid config is rejected and the old one keeps serving
 #   4 a config that passes validation but fails its health check is rolled back
 #   5 drift is overwritten under the overwrite policy
-#   6 sssd.conf is installed 0600 root:root and SSSD restarts
+#   6 sssd.conf is installed 0600 root:root and SSSD restarts; a config SSSD
+#     cannot start with is refused or rolled back
 #   7 with the server down the config stays, and check-ins resume afterwards
 #   8 a signed update is installed and confirmed through the init system
 #   9 a signed release that never checks in is rolled back
@@ -173,14 +174,19 @@ for h in $HOSTS; do
 			sleep 15 # a rewrite loop would show up as further results
 			n=$(api GET "/api/deployments?host=${ID[$h]}" | jq '[.[]|select(.service=="sssd")]|length')
 			if [ "$n" = 1 ]; then pass "$h 6 sssd apply ($(attrs))"; else fail "$h 6 sssd: applied $n times"; fi
-		elif [ "$h" = alpine ] && why | grep -q 'Failed to read sssd.conf schema'; then
-			# Known and unresolved: see TEST_REPORT.md. Any other error still fails.
-			echo "::warning::KNOWN FAILURE alpine 6: sssctl in Alpine edge/testing cannot read its schema"
-			RESULTS+="KNOWN FAILURE alpine 6 sssd: sssctl cannot read its schema%0A"
 		else
 			fail "$h 6 sssd: attributes '$(attrs)', active=$(running $h sssd >/dev/null 2>&1 && echo yes || echo no): $(why)"
 		fi
 		echo "::notice::$h sssd.conf after start: $(attrs)"
+		# SSSD cannot start with this one. Whether the validator or the rollback
+		# stops it, the old config must be back and SSSD running.
+		publish $h sssd /etc/sssd/sssd.conf "$(printf '[sssd]\nservices = nss\ndomains = d\n\n[domain/d]\nid_provider = nosuchprovider\n')"
+		refused() { api GET "/api/deployments?host=${ID[$h]}" | jq -e 'any(.[]; .service=="sssd" and (.status=="rolled_back" or .status=="validation_failed"))'; }
+		if wait_for 150 refused && x $h sh -c '! grep -q nosuchprovider /etc/sssd/sssd.conf' && wait_for 20 running $h sssd; then
+			pass "$h 6b sssd bad config refused ($(api GET "/api/deployments?host=${ID[$h]}" | jq -r '[.[]|select(.service=="sssd")][0].status'))"
+		else
+			fail "$h 6b sssd bad config: $(why)"
+		fi
 	else
 		echo "SKIP $h 6 sssd: sssctl is not available"
 		RESULTS+="SKIP $h 6 sssd: sssctl is not available%0A"

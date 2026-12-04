@@ -16,6 +16,7 @@ const (
 	Main    = "/etc/sssd/sssd.conf"
 	Dir     = "/etc/sssd/conf.d"
 	cacheDB = "/var/lib/sss/db"
+	schema  = "/usr/share/sssd/cfg_rules.ini"
 )
 
 type Module struct{}
@@ -68,10 +69,16 @@ func (Module) Validate(ctx context.Context, env modules.Env, c modules.Candidate
 		}
 	}
 	out, err := env.Run(ctx, "sssctl", "config-check", "-c", filepath.Join(tmp, "sssd.conf"), "-s", snippets)
-	if err != nil {
-		return fmt.Errorf("sssctl config-check: %w: %s", err, strings.TrimSpace(out))
+	if err == nil {
+		return nil
 	}
-	return nil
+	if schemaMissing(env, out) {
+		if err := basicCheck(c); err != nil {
+			return fmt.Errorf("basic check: %w", err)
+		}
+		return modules.Warning("only basic syntax was checked: sssctl has no schema on this host (" + schema + " is missing)")
+	}
+	return fmt.Errorf("sssctl config-check: %w: %s", err, strings.TrimSpace(out))
 }
 
 // Apply restarts SSSD, clearing the cache only when explicitly requested.

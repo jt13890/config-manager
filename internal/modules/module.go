@@ -25,6 +25,12 @@ type Attr struct {
 	Mode         fs.FileMode
 }
 
+// Warning is returned by Validate when the candidate is accepted, but with
+// weaker checks than usual. The apply goes ahead and the text is reported.
+type Warning string
+
+func (w Warning) Error() string { return string(w) }
+
 // Env is what a module may use to act on the host.
 type Env struct {
 	Root string // filesystem prefix, "" in production

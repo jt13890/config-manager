@@ -36,9 +36,20 @@ for tool in curl openssl sha256sum base64; do
 done
 
 # 1. Detect the platform.
-# shellcheck disable=SC1091
-OS=$(. /etc/os-release && echo "$ID")
-case $OS in debian | ubuntu | alpine) ;; *) die "unsupported distribution: $OS" ;; esac
+OSREL=${CM_OS_RELEASE:-/etc/os-release}
+# shellcheck disable=SC1090
+OS=$(. "$OSREL" && echo "$ID")
+# Derivatives such as postmarketOS are accepted through ID_LIKE.
+FAMILY=
+# shellcheck disable=SC1090
+for id in $OS $(. "$OSREL" && echo "${ID_LIKE:-}"); do
+	case $id in debian | ubuntu | alpine)
+		FAMILY=$id
+		break
+		;;
+	esac
+done
+[ -n "$FAMILY" ] || die "unsupported distribution: $OS"
 case $(uname -m) in
 x86_64) ARCH=amd64 ;;
 armv7l | armv7*) ARCH=armv7 ;;

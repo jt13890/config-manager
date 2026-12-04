@@ -53,6 +53,19 @@ func TestInstallScript(t *testing.T) {
 			t.Error(kind, "service not started:", calls)
 		}
 	}
+	// A derivative is accepted through ID_LIKE; an unrelated system is not.
+	for like, ok := range map[string]bool{"ID=nura\nID_LIKE=alpine\n": true, "ID=plan9\n": false} {
+		f := t.TempDir() + "/os-release"
+		if err := os.WriteFile(f, []byte(like), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("CM_OS_RELEASE", f)
+		_, out, _, err := install("openrc", s.fingerprint, releasePub, s.enrollToken("web"))
+		if (err == nil) != ok || (!ok && !strings.Contains(out, "unsupported distribution")) {
+			t.Error(like, err, out)
+		}
+	}
+	t.Setenv("CM_OS_RELEASE", "")
 	for name, tc := range map[string]struct{ fp, key, want string }{
 		"wrong fingerprint": {strings.Repeat("0", 64), releasePub, "fingerprint mismatch"},
 		"wrong release key": {s.fingerprint, strings.TrimSpace(string(otherPub)), "signature is not valid"},

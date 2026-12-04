@@ -426,13 +426,18 @@ func (e *Engine) change(ctx context.Context, m modules.Module, changes []change,
 	}
 
 	// 3: validate the whole candidate set.
+	var warning error
 	if len(changes) > 0 {
 		if err := m.Validate(ctx, e.Env, cand); err != nil {
-			return fail(protocol.StatusInvalid, err)
+			var w modules.Warning
+			if !errors.As(err, &w) {
+				return fail(protocol.StatusInvalid, err)
+			}
+			warning = w
 		}
 	}
 	if dry {
-		return fail(protocol.StatusValidated, nil)
+		return fail(protocol.StatusValidated, warning)
 	}
 
 	// 4: back up.
@@ -503,7 +508,7 @@ func (e *Engine) change(ctx context.Context, m modules.Module, changes []change,
 	for _, en := range j.Entries {
 		hashes[en.Path] = en.NewHash
 	}
-	return result(m.Name(), protocol.StatusApplied, nil, hashes)
+	return result(m.Name(), protocol.StatusApplied, warning, hashes)
 }
 
 func (e *Engine) step(s string) {
