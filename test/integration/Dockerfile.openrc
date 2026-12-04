@@ -1,0 +1,8 @@
+# Test harness only: an Alpine "host" with busybox init running OpenRC.
+FROM alpine:3.24
+RUN apk add --no-cache openrc haproxy curl openssl sssd \
+    && printf 'rc_sys="docker"\nrc_provide="loopback net"\n' >>/etc/rc.conf \
+    && sed -i '/getty/d' /etc/inittab \
+    && mkdir -p /run/openrc && touch /run/openrc/softlevel \
+    && rc-update add haproxy default
+CMD ["/sbin/init"]

@@ -1,5 +1,7 @@
 /dist/
 /bin/
+/keys/
+/deploy/compose/secrets/
 *.key
 *.pem
 coverage.out

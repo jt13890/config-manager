@@ -6,7 +6,9 @@ After=network-online.target
 [Service]
 # Rolls back an update that cannot start. Ignored until an update has happened.
 ExecStartPre=-/usr/local/bin/config-manager-agent.bak update-guard
-ExecStart=/usr/local/bin/config-manager-agent run
+# Extra flags: CM_AGENT_OPTS="..." in this file.
+EnvironmentFile=-/etc/default/config-manager-agent
+ExecStart=/usr/local/bin/config-manager-agent run $CM_AGENT_OPTS
 Restart=always
 RestartSec=5
 StateDirectory=config-manager

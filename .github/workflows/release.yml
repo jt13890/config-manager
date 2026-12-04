@@ -1,0 +1,44 @@
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+  packages: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    # Configure this environment with required reviewers; it holds the key.
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make test
+      - name: Build and sign agents
+        env:
+          CM_RELEASE_PRIVATE_KEY: ${{ secrets.CM_RELEASE_PRIVATE_KEY }}
+          RELEASE_PUBKEY: ${{ vars.CM_RELEASE_PUBKEY }}
+        run: |
+          test -n "$CM_RELEASE_PRIVATE_KEY" && test -n "$RELEASE_PUBKEY"
+          make release VERSION="${GITHUB_REF_NAME#v}" RELEASE_PUBKEY="$RELEASE_PUBKEY"
+          # Fail if the secret and the public key built into the agents differ.
+          printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$RELEASE_PUBKEY" > /tmp/pub.pem
+          base64 -d dist/manifest.sig > /tmp/sig.bin
+          openssl pkeyutl -verify -pubin -inkey /tmp/pub.pem -rawin -in dist/manifest.json -sigfile /tmp/sig.bin
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: make image VERSION="${GITHUB_REF_NAME#v}" BUILD_FLAGS="--push --tag ghcr.io/jt13890/config-manager:latest"
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          dist/config-manager-release-*.tar.gz dist/config-manager-agent-linux-*
+          dist/manifest.json dist/manifest.sig scripts/install.sh

@@ -28,6 +28,9 @@ const password = "e2e-admin-password"
 
 var bin, repo, releaseKey, releasePub string
 
+// qemu, if set through CM_E2E_QEMU, runs an armv7 agent under emulation.
+var qemu = os.Getenv("CM_E2E_QEMU")
+
 func sh(dir string, env []string, name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
@@ -68,7 +71,11 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	releasePub = strings.TrimSpace(string(pub))
-	if err := buildAgent(bin+"/agent", "1.0.0", "amd64"); err != nil {
+	arch := "amd64"
+	if qemu != "" {
+		arch = "arm"
+	}
+	if err := buildAgent(bin+"/agent", "1.0.0", arch); err != nil {
 		panic(err)
 	}
 	code = m.Run()
@@ -274,6 +281,9 @@ func newAgent(t *testing.T, s *server, group, kind string) *agent {
 
 func (a *agent) command(binary string, args ...string) *exec.Cmd {
 	c := exec.Command(binary, args...)
+	if qemu != "" {
+		c = exec.Command(qemu, append([]string{binary}, args...)...)
+	}
 	c.Env = append(os.Environ(), a.env...)
 	c.Stdout, c.Stderr = &a.log, &a.log
 	return c

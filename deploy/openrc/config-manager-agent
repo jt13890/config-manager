@@ -3,7 +3,8 @@
 name="Config Manager agent"
 supervisor=supervise-daemon
 command=/usr/local/bin/config-manager-agent
-command_args="run"
+# Extra flags: CM_AGENT_OPTS="..." in /etc/conf.d/config-manager-agent.
+command_args="run ${CM_AGENT_OPTS:-}"
 output_log=/var/log/config-manager-agent.log
 error_log=/var/log/config-manager-agent.log
 respawn_delay=5

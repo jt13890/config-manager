@@ -24,7 +24,9 @@ while [ $# -gt 0 ]; do
 	shift 2
 done
 case $SERVER in https://*) ;; *) die "--server must be an https URL" ;; esac
-[ -n "$FP" ] && [ -n "$KEY" ] && [ -n "$VERSION" ] || die "--ca-fingerprint, --release-key and --version are required"
+if [ -z "$FP" ] || [ -z "$KEY" ] || [ -z "$VERSION" ]; then
+	die "--ca-fingerprint, --release-key and --version are required"
+fi
 printf '%s' "$VERSION" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || die "invalid version"
 FP=$(printf '%s' "$FP" | tr 'A-F' 'a-f' | tr -d ':')
 PREFIX=${CM_PREFIX:-}
@@ -34,6 +36,7 @@ for tool in curl openssl sha256sum base64; do
 done
 
 # 1. Detect the platform.
+# shellcheck disable=SC1091
 OS=$(. /etc/os-release && echo "$ID")
 case $OS in debian | ubuntu | alpine) ;; *) die "unsupported distribution: $OS" ;; esac
 case $(uname -m) in
@@ -97,7 +100,9 @@ After=network-online.target
 [Service]
 # Rolls back an update that cannot start. Ignored until an update has happened.
 ExecStartPre=-/usr/local/bin/config-manager-agent.bak update-guard
-ExecStart=/usr/local/bin/config-manager-agent run
+# Extra flags: CM_AGENT_OPTS="..." in this file.
+EnvironmentFile=-/etc/default/config-manager-agent
+ExecStart=/usr/local/bin/config-manager-agent run $CM_AGENT_OPTS
 Restart=always
 RestartSec=5
 StateDirectory=config-manager
@@ -127,7 +132,8 @@ else
 name="Config Manager agent"
 supervisor=supervise-daemon
 command=/usr/local/bin/config-manager-agent
-command_args="run"
+# Extra flags: CM_AGENT_OPTS="..." in /etc/conf.d/config-manager-agent.
+command_args="run ${CM_AGENT_OPTS:-}"
 output_log=/var/log/config-manager-agent.log
 error_log=/var/log/config-manager-agent.log
 respawn_delay=5
