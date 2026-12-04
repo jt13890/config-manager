@@ -19,6 +19,9 @@ const (
 	schema  = "/usr/share/sssd/cfg_rules.ini"
 )
 
+// settle multiplies the usual number of consecutive health checks.
+const settle = 5
+
 type Module struct{}
 
 func (Module) Name() string { return "sssd" }
@@ -102,7 +105,9 @@ func (m Module) Rollback(ctx context.Context, env modules.Env, o modules.Options
 }
 
 func (Module) Health(ctx context.Context, env modules.Env, o modules.Options) error {
-	return modules.Healthy(ctx, env, "sssd", o.HealthTCP)
+	// SSSD detaches before its helpers have started, so a bad config can
+	// look healthy for a few seconds. Watch it for longer.
+	return modules.Stable(ctx, env, "sssd", o.HealthTCP, settle*modules.HealthNeeded)
 }
 
 func (Module) Version(ctx context.Context, env modules.Env) string {

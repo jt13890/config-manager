@@ -339,7 +339,8 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request, actor User) err
 	}
 	name := r.PathValue("name")
 	external, isExternal := strings.CutPrefix(name, oidcPrefix)
-	if !auth.ValidRole(req.Role) || !(nameRE.MatchString(name) || (isExternal && oidcNameRE.MatchString(external))) {
+	validName := nameRE.MatchString(name) || (isExternal && oidcNameRE.MatchString(external))
+	if !auth.ValidRole(req.Role) || !validName {
 		return fail(400, "invalid user name or role")
 	}
 	if isExternal && (req.Password != "" || req.ResetTOTP) {

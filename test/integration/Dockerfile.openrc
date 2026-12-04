@@ -1,5 +1,7 @@
 # Test harness only: an Alpine "host" with busybox init running OpenRC.
-FROM alpine:3.24
+# edge, because that is the only branch with sssd; its packages are built
+# against edge, and so are hosts that run it (such as postmarketOS).
+FROM alpine:edge
 RUN apk add --no-cache openrc haproxy curl openssl
 # Optional: the SSSD scenario is skipped, visibly, if Alpine cannot provide it.
 # Alpine ships sssd (with sssctl) only in edge/testing.

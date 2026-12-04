@@ -60,9 +60,15 @@ var (
 // Healthy requires the service to stay active, and every TCP address to
 // accept connections, for several consecutive checks.
 func Healthy(ctx context.Context, env Env, service string, tcp []string) error {
+	return Stable(ctx, env, service, tcp, HealthNeeded)
+}
+
+// Stable is Healthy for services that can take longer to fail, requiring the
+// given number of consecutive successes.
+func Stable(ctx context.Context, env Env, service string, tcp []string, needed int) error {
 	good := 0
 	var last error
-	for i := 0; i < HealthAttempts; i++ {
+	for i := 0; i < needed+HealthAttempts-HealthNeeded; i++ {
 		last = env.Init.Active(ctx, service)
 		for _, addr := range tcp {
 			if last != nil {
@@ -76,7 +82,7 @@ func Healthy(ctx context.Context, env Env, service string, tcp []string) error {
 			}
 		}
 		if last == nil {
-			if good++; good >= HealthNeeded {
+			if good++; good >= needed {
 				return nil
 			}
 		} else {

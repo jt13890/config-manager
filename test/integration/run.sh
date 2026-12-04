@@ -176,6 +176,10 @@ for h in $HOSTS; do
 			if [ "$n" = 1 ]; then pass "$h 6 sssd apply ($(attrs))"; else fail "$h 6 sssd: applied $n times"; fi
 		else
 			fail "$h 6 sssd: attributes '$(attrs)', active=$(running $h sssd >/dev/null 2>&1 && echo yes || echo no): $(why)"
+			diag=$(
+				x $h sh -c 'printf "[sssd]\nservices = nss\ndomains = d\n\n[domain/d]\nid_provider = ldap\nldap_uri = ldap://127.0.0.1\nldap_search_base = dc=example,dc=com\n" >/etc/sssd/sssd.conf; chmod 600 /etc/sssd/sssd.conf; sssd --version; timeout 20 sssd -i --logger=stderr -d 0x0070; echo "exit $?"; tail -n 5 /var/log/sssd/*.log; ls -ld /var/lib/sss /var/lib/sss/* /run/sssd /var/log/sssd; rm /etc/sssd/sssd.conf' 2>&1 | cut -c1-220 | tail -n 30 | esc
+			)
+			echo "::error title=$h sssd diagnostics::$diag"
 		fi
 		echo "::notice::$h sssd.conf after start: $(attrs)"
 		# SSSD cannot start with this one. Whether the validator or the rollback
