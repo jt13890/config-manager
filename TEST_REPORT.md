@@ -52,7 +52,8 @@ golangci-lint run ./...
 | Templates, host-over-group precedence, secrets, argon2id and TOTP login, RBAC, token single-use and expiry | sandbox | Passed |
 | Static cross-compile: agent amd64, armv7; server amd64, arm64, armv7 | sandbox (`file`) and GitHub | Passed |
 | Release signing and manifest (`make release`) | sandbox | Passed |
-| `api/openapi.yaml` | | Not validated with an OpenAPI validator |
+| API routes in `api/openapi.yaml` match the server's (39; only the UI at `GET /` is omitted) | sandbox, script comparing YAML with route registrations | Passed |
+| `api/openapi.yaml` against an OpenAPI validator | | Not run |
 
 ## Results: end to end in the sandbox
 
@@ -93,7 +94,10 @@ tool (module tests).
 ## Results: real init systems (GitHub, `make integration`)
 
 Real systemd (Debian, Ubuntu containers), real OpenRC (Alpine), real HAProxy,
-real SSSD where available. Run 47323316187, commit 7da0397:
+real SSSD where available. Run 47323316187, commit 7da0397, and again in run 47325407388, commit dada7f0,
+with the same results (CI run 47325407313 on that commit also passed). The
+workflow shows green on dada7f0 although Alpine scenario 6 fails, because of
+the known-failure handling described below. 29 of 30 pass:
 
 | Scenario | Debian | Ubuntu | Alpine |
 |---|---|---|---|
