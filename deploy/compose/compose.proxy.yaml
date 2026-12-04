@@ -1,0 +1,15 @@
+# Behind HAProxy in TLS PASSTHROUGH mode (mode a, preferred): the proxy never
+# sees inside the connection and the server verifies client certificates itself.
+#   docker compose -f compose.yaml -f compose.proxy.yaml up -d
+services:
+  server:
+    ports: !reset []
+
+  proxy:
+    image: ${CM_HAPROXY_IMAGE:-haproxy:lts-alpine}
+    volumes: ["../proxy/haproxy-passthrough.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    ports:
+      - "${CM_AGENT_BIND:-0.0.0.0}:${CM_AGENT_PORT:-8443}:8443"
+      - "${CM_ADMIN_BIND:-127.0.0.1}:${CM_ADMIN_PORT:-8444}:8444"
+    restart: unless-stopped
+    depends_on: [server]

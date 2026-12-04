@@ -3,10 +3,12 @@
 package protocol
 
 const (
-	PathEnroll  = "/v1/enroll"  // server-authenticated TLS, one-time token
-	PathCheckin = "/v1/checkin" // mTLS
-	PathRenew   = "/v1/renew"   // mTLS
-	PathBlobs   = "/v1/blobs/"  // mTLS, followed by a SHA-256 in hex
+	PathEnroll  = "/v1/enroll"    // server-authenticated TLS, one-time token
+	PathCheckin = "/v1/checkin"   // mTLS
+	PathRenew   = "/v1/renew"     // mTLS
+	PathBlobs   = "/v1/blobs/"    // mTLS, followed by a SHA-256 in hex
+	PathCA      = "/v1/ca"        // public: the CA certificate bundle
+	PathRelease = "/v1/releases/" // public: <version>/<file>, verified by signature
 )
 
 const (
@@ -59,6 +61,15 @@ type CheckinResponse struct {
 	Revision    string    `json:"revision"`
 	Services    []Service `json:"services"`
 	PollSeconds int       `json:"poll_seconds"`
+	Renew       bool      `json:"renew,omitempty"` // renew the certificate now
+	Update      *Update   `json:"update,omitempty"`
+}
+
+// Update names the agent version the host should run. The agent trusts only the
+// signed manifest for it.
+type Update struct {
+	Version        string `json:"version"`
+	AllowDowngrade bool   `json:"allow_downgrade,omitempty"`
 }
 
 type Service struct {

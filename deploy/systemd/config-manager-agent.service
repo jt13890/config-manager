@@ -1,0 +1,29 @@
+[Unit]
+Description=Config Manager agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Rolls back an update that cannot start. Ignored until an update has happened.
+ExecStartPre=-/usr/local/bin/config-manager-agent.bak update-guard
+ExecStart=/usr/local/bin/config-manager-agent run
+Restart=always
+RestartSec=5
+StateDirectory=config-manager
+StateDirectoryMode=0700
+# Root, limited to what installing config files needs.
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=full
+ReadWritePaths=-/etc/haproxy -/etc/sssd /usr/local/bin -/var/lib/sss
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

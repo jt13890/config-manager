@@ -1,0 +1,41 @@
+#!/bin/sh
+# Stands in for systemctl, rc-service, systemd-run, haproxy, sssctl and sssd in
+# the end-to-end tests. $SHIM_CTL receives the call log; $SHIM_ROOT is the fake
+# filesystem. Markers inside config files force failures.
+name=$(basename "$0")
+echo "$name $*" >>"$SHIM_CTL/calls.log"
+
+has() { grep -qs "$1" "$SHIM_ROOT$2"; }
+live() { case $1 in haproxy) echo /etc/haproxy/haproxy.cfg ;; sssd) echo /etc/sssd/sssd.conf ;; esac; }
+
+service() { # verb service
+  if [ "$2" = config-manager-agent ]; then
+    [ "$1" = restart ] && : >"$SHIM_CTL/restart-agent"
+    return 0
+  fi
+  case $1 in
+    reload | restart | start) has RELOADFAIL "$(live "$2")" && { echo "forced $1 failure"; return 1; } ;;
+    is-active | status) has UNHEALTHY "$(live "$2")" && return 3 ;;
+  esac
+  return 0
+}
+
+case $name in
+  systemctl)
+    [ "$1" = is-active ] && { service is-active "$3"; exit; }
+    service "$1" "$2"
+    exit ;;
+  rc-service)
+    service "$2" "$1"
+    exit ;;
+  systemd-run)
+    while [ "$1" != -- ]; do shift; done
+    shift
+    setsid "$@" >>"$SHIM_CTL/watchdog.log" 2>&1 </dev/null & ;;
+  haproxy)
+    [ "$1" = -v ] && { echo "HAProxy version 0.0-shim"; exit; }
+    for f in "$@"; do [ -f "$f" ] && grep -q INVALID "$f" && { echo "forced validation failure"; exit 1; }; done ;;
+  sssctl) grep -q INVALID "$3" && { echo "forced validation failure"; exit 1; } ;;
+  sssd) echo 0.0-shim ;;
+esac
+exit 0

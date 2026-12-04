@@ -1,0 +1,36 @@
+# Server with SQLite. First: see "Run the server" in README.md.
+name: config-manager
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  server:
+    <<: *hardening
+    image: ${CM_IMAGE:-ghcr.io/jt13890/config-manager:latest}
+    build: { context: ../.., dockerfile: deploy/docker/Dockerfile }
+    environment:
+      CM_SERVER_NAMES: ${CM_SERVER_NAMES:-localhost,127.0.0.1}
+      CM_PUBLIC_URL: ${CM_PUBLIC_URL:-https://localhost:8443}
+      CM_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      CM_RELEASE_PUBKEY: ${CM_RELEASE_PUBKEY:-}
+    secrets: [admin_password]
+    ports:
+      - "${CM_AGENT_BIND:-0.0.0.0}:${CM_AGENT_PORT:-8443}:8443"
+      - "${CM_ADMIN_BIND:-127.0.0.1}:${CM_ADMIN_PORT:-8444}:8444"
+    volumes:
+      - db:/data/db
+      - ca:/data/ca
+      - releases:/data/releases
+      - keys:/data/keys
+    tmpfs: ["/tmp"]
+    stop_grace_period: 30s
+
+volumes: { db: {}, ca: {}, releases: {}, keys: {} }
+
+secrets:
+  admin_password:
+    file: ${CM_SECRETS_DIR:-./secrets}/admin_password

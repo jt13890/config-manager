@@ -1,0 +1,10 @@
+:root{color-scheme:light dark}
+body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;max-width:70rem;padding:0 16px}
+nav button{margin:0 4px 4px 0}
+table{border-collapse:collapse;width:100%;display:block;overflow-x:auto}
+td,th{border-bottom:1px solid #8886;padding:4px 10px 4px 0;text-align:left;vertical-align:top}
+input,select,textarea,button{font:inherit;padding:5px 8px}
+textarea,pre{width:100%;box-sizing:border-box;font:13px/1.4 ui-monospace,monospace}
+pre{overflow-x:auto;border:1px solid #8886;padding:8px}
+form{display:grid;gap:8px;max-width:48rem;margin:12px 0}
+#msg{color:#c33;min-height:1.5em}

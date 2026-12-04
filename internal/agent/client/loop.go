@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jt13890/config-manager/internal/agent/apply"
+	"github.com/jt13890/config-manager/internal/agent/update"
 	"github.com/jt13890/config-manager/internal/shared/protocol"
 )
 
@@ -22,6 +23,8 @@ type Loop struct {
 	Info   protocol.CheckinRequest // static host facts
 	Log    *slog.Logger
 	Wait   int // long-poll seconds
+	// Updater is nil if self-update is not available.
+	Updater *update.Updater
 
 	revision string
 	pending  []protocol.Result // kept on disk until the server has them
@@ -98,6 +101,23 @@ func (l *Loop) Once(ctx context.Context) (time.Duration, error) {
 	sent := len(req.Results)
 	l.pending = l.pending[sent:]
 	l.queue()
+	if l.Updater != nil {
+		r, err := l.Updater.Confirm()
+		if err != nil {
+			l.Log.Error("update confirmation failed", "error", err)
+		}
+		if r != nil {
+			l.queue(*r)
+			l.Log.Info("update result", "status", r.Status, "message", r.Message)
+		}
+	}
+	if resp.Renew {
+		if err := l.Client.Renew(ctx); err != nil {
+			l.Log.Warn("certificate renewal failed", "error", err)
+		} else {
+			l.Log.Info("certificate renewed on request", "expires", l.Client.Leaf.NotAfter)
+		}
+	}
 
 	out, err := l.Engine.Run(ctx, resp.Services, l.Client.Blob)
 	l.drift = out.Drift
@@ -109,6 +129,17 @@ func (l *Loop) Once(ctx context.Context) (time.Duration, error) {
 		return l.fail(err)
 	}
 	l.revision = resp.Revision
+	if l.Updater != nil && resp.Update != nil {
+		r, err := l.Updater.Start(ctx, *resp.Update, l.Client.Release)
+		if r != nil {
+			l.queue(*r)
+			out.Results = append(out.Results, *r)
+			l.Log.Warn("update result", "status", r.Status, "message", r.Message)
+		}
+		if err != nil {
+			return l.fail(err)
+		}
+	}
 	for _, r := range out.Results {
 		if r.Status == protocol.StatusError {
 			l.failures++ // retryable: do not spin

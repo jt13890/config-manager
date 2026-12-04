@@ -32,6 +32,7 @@ import (
 const (
 	maxJSON = 4 << 20
 	maxBlob = 16 << 20
+	maxFile = 128 << 20
 )
 
 type config struct {
@@ -320,4 +321,11 @@ func (c *Client) Blob(ctx context.Context, sha string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	return do(ctx, c.http, http.MethodGet, c.cfg.Server+protocol.PathBlobs+sha, nil, maxBlob)
+}
+
+// Release downloads a file of an agent release. The updater verifies it.
+func (c *Client) Release(ctx context.Context, version, file string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	return do(ctx, c.http, http.MethodGet, c.cfg.Server+protocol.PathRelease+url.PathEscape(version)+"/"+url.PathEscape(file), nil, maxFile)
 }

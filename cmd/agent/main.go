@@ -13,26 +13,23 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jt13890/config-manager/internal/agent/apply"
 	"github.com/jt13890/config-manager/internal/agent/client"
 	"github.com/jt13890/config-manager/internal/agent/initsys"
+	"github.com/jt13890/config-manager/internal/agent/update"
 	"github.com/jt13890/config-manager/internal/modules"
-	"github.com/jt13890/config-manager/internal/modules/haproxy"
-	"github.com/jt13890/config-manager/internal/modules/sssd"
+	"github.com/jt13890/config-manager/internal/modules/registry"
 	"github.com/jt13890/config-manager/internal/shared/protocol"
+	"github.com/jt13890/config-manager/internal/shared/signing"
 )
 
-var version = "dev" // set with -ldflags at release time
-
-// registry is the only place a new service module has to be added.
-func registry() map[string]modules.Module {
-	out := map[string]modules.Module{}
-	for _, m := range []modules.Module{haproxy.Module{}, sssd.Module{}} {
-		out[m.Name()] = m
-	}
-	return out
-}
+// Set with -ldflags at release time.
+var (
+	version   = "dev"
+	updateKey = "" // base64 Ed25519 public key; empty disables self-update
+)
 
 func osRelease(root string) (id, ver string) {
 	data, err := os.ReadFile(root + "/etc/os-release")
@@ -53,7 +50,7 @@ func osRelease(root string) (id, ver string) {
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: config-manager-agent <enroll|run|version> [flags]")
+		return errors.New("usage: config-manager-agent <enroll|run|version|update-guard|update-watchdog> [flags]")
 	}
 	cmd := args[0]
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -64,6 +61,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 	tokenFile := fs.String("token-file", "", "file holding the enrollment token, - for stdin (enroll)")
 	fingerprint := fs.String("ca-fingerprint", "", "SHA-256 of the server CA (enroll)")
 	wait := fs.Int("wait", 50, "long-poll seconds (run)")
+	binary := fs.String("binary", "/usr/local/bin/config-manager-agent", "installed agent path (self-update)")
+	updateTimeout := fs.Duration("update-timeout", 3*time.Minute, "time a new version has to check in")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -71,7 +70,29 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 	if err != nil {
 		return err
 	}
+	updater := func() (*update.Updater, error) {
+		u := &update.Updater{StateDir: *stateDir, Binary: *binary, Version: version, Arch: runtime.GOARCH,
+			Timeout: *updateTimeout, Watchdog: update.Detach, Init: initsys.Manager{Kind: *kind, Run: initsys.Exec}}
+		if u.Arch == "arm" {
+			u.Arch = "armv7"
+		}
+		if updateKey != "" {
+			if u.Key, err = signing.ParsePublic(updateKey); err != nil {
+				return nil, fmt.Errorf("embedded release key: %w", err)
+			}
+		}
+		return u, nil
+	}
 	switch cmd {
+	case "update-guard", "update-watchdog":
+		u, err := updater()
+		if err != nil {
+			return err
+		}
+		if cmd == "update-guard" {
+			return u.Guard()
+		}
+		return u.Watch(ctx)
 	case "version":
 		_, err := fmt.Fprintln(stdout, version)
 		return err
@@ -113,7 +134,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 			return err
 		}
 		env := modules.Env{Root: strings.TrimRight(*root, "/"), Run: initsys.Exec, Init: initsys.Manager{Kind: *kind, Run: initsys.Exec}}
-		mods := registry()
+		mods := registry.All()
 		versions := map[string]string{}
 		for name, m := range mods {
 			if v := m.Version(ctx, env); v != "" {
@@ -123,8 +144,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		osID, osVer := osRelease(env.Root)
 		log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 		log.Info("agent started", "version", version, "init", *kind)
+		u, err := updater()
+		if err != nil {
+			return err
+		}
 		(&client.Loop{
-			Client: c, Log: log, Wait: *wait,
+			Client: c, Log: log, Wait: *wait, Updater: u,
 			Engine: &apply.Engine{StateDir: *stateDir, Env: env, Modules: mods},
 			Info: protocol.CheckinRequest{Hostname: hostname, OS: osID, OSVersion: osVer, Arch: runtime.GOARCH,
 				Init: *kind, AgentVersion: version, ServiceVersions: versions},

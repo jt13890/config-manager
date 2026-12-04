@@ -1,0 +1,23 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh disable=SC2034
+name="Config Manager agent"
+supervisor=supervise-daemon
+command=/usr/local/bin/config-manager-agent
+command_args="run"
+output_log=/var/log/config-manager-agent.log
+error_log=/var/log/config-manager-agent.log
+respawn_delay=5
+respawn_max=0
+
+depend() {
+	use net
+	after firewall
+}
+
+start_pre() {
+	checkpath -d -m 0700 /var/lib/config-manager
+	# Rolls back an update that cannot start.
+	if [ -x "$command.bak" ]; then
+		"$command.bak" update-guard || ewarn "update guard failed"
+	fi
+}

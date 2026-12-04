@@ -1,0 +1,38 @@
+# Add PostgreSQL: docker compose -f compose.yaml -f compose.postgres.yaml up -d
+services:
+  server:
+    environment:
+      CM_DB_DRIVER: postgres
+      DB_HOST: db
+      DB_USER: config_manager
+      DB_NAME: config_manager
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      DB_SSLMODE: disable # traffic stays on the internal network below
+    secrets: [admin_password, db_password]
+    networks: [default, database]
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    image: ${CM_POSTGRES_IMAGE:-postgres:18-alpine}
+    environment:
+      POSTGRES_USER: config_manager
+      POSTGRES_DB: config_manager
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: ["postgres:/var/lib/postgresql"]
+    networks: [database]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "config_manager", "-h", "127.0.0.1"]
+      interval: 3s
+      retries: 20
+
+networks:
+  database: { internal: true }
+
+volumes: { postgres: {} }
+
+secrets:
+  db_password:
+    file: ${CM_SECRETS_DIR:-./secrets}/db_password
