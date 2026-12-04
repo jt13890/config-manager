@@ -19,7 +19,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 HOSTS="debian ubuntu alpine"
 W=$(mktemp -d)
-go run ./cmd/release-sign keygen -out "$W/keys" >/dev/null
+go run ./cmd/release-sign keygen -out "$W/keys" >/dev/null || { echo "::error::keygen failed"; exit 1; }
 CM_RELEASE_PUBKEY=$(cat "$W/keys/release.pub")
 export CM_RELEASE_PUBKEY
 dc() { docker compose -f test/integration/compose.yaml "$@"; }
@@ -35,6 +35,17 @@ fail() {
 	FAILED=1
 }
 
+# CI logs need a login to read, so failures are also raised as annotations.
+step() { # name command...
+	local name=$1
+	shift
+	if ! "$@" >"$W/step.log" 2>&1; then
+		cat "$W/step.log"
+		echo "::error::$name failed:%0A$(tail -n 15 "$W/step.log" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+		exit 1
+	fi
+}
+
 build_release() { # version [script]
 	mkdir -p "$W/$1"
 	if [ $# -gt 1 ]; then
@@ -46,7 +57,8 @@ build_release() { # version [script]
 	go run ./cmd/release-sign sign -dir "$W/$1" -version "$1" -key-file "$W/keys/release.key"
 }
 
-dc up -d --build
+step "image build" dc build
+step "start" dc up -d
 for _ in $(seq 60); do
 	dc exec -T server config-manager-server healthcheck >/dev/null 2>&1 && break
 	sleep 2
@@ -64,8 +76,8 @@ upload() {
 	curl -fsS --noproxy '*' --cacert "$W/ca.crt" "$URL/api/releases" -H "Authorization: Bearer $TOKEN" \
 		-H 'Content-Type: application/gzip' --data-binary "@$W/$1/config-manager-release-$1.tar.gz" >/dev/null
 }
-build_release 1.0.0
-upload 1.0.0
+step "release 1.0.0" build_release 1.0.0
+step "upload" upload 1.0.0
 
 declare -A ID
 group() { api PUT "/api/groups/$1" "$2" >/dev/null; }
