@@ -132,12 +132,18 @@ func TestRealSSSDValidate(t *testing.T) {
 	}
 	f := put(t, e, "/etc/sssd/.sssd.conf.cmnew-1", "[sssd]\nservices = nss\ndomains = d\n\n[domain/d]\nid_provider = ldap\nldap_uri = ldap://127.0.0.1\n")
 	c := modules.Candidate{sssd.Main: f}
-	if err := (sssd.Module{}).Validate(context.Background(), e, c); err != nil {
+	invalid := "[sssd]\nnot_a_real_option = 1\n"
+	var basic modules.Warning
+	if err := (sssd.Module{}).Validate(context.Background(), e, c); errors.As(err, &basic) {
+		// Without sssctl's schema (Alpine) only structure is checked.
+		t.Log(err)
+		invalid = "[sssd]\ndomains = nowhere\n"
+	} else if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(f, []byte("[sssd]\nnot_a_real_option = 1\n"), 0o600)
-	if err := (sssd.Module{}).Validate(context.Background(), e, c); err == nil {
-		t.Fatal("invalid config accepted")
+	os.WriteFile(f, []byte(invalid), 0o600)
+	if err := (sssd.Module{}).Validate(context.Background(), e, c); err == nil || errors.As(err, &basic) {
+		t.Fatal("invalid config accepted:", err)
 	}
 	left, _ := filepath.Glob(e.Root + "/etc/sssd/.cm-validate-*")
 	if len(left) != 0 {

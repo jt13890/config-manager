@@ -3,6 +3,31 @@
 The sections after "Update, 2026-12-04" describe the first version (up to commit
 dada7f0). Where they differ, the update is newer.
 
+## Update, 2026-12-05: install command, and real armv7 hardware
+
+Host: a postmarketOS ("nura edge") device, armv7, Linux 3.10.108, 4 cores, 866 MB,
+in production as an LDAP outpost. Binaries and test binaries for commit 6e8094d
+were cross-compiled with Go 1.27.4 on a separate x86_64 server and sent over
+Tailscale. Everything ran from one temporary directory, which was then removed.
+Commands outside the test shims that could touch services were blocked; none was
+attempted. Checksums of `/etc/sssd/sssd.conf` and `/etc/init.d/sssd` were the
+same afterwards, and SSSD and the LDAP outpost were running.
+
+| Check on that device | Result |
+|---|---|
+| Unit tests: apply, client, update, sssd module, server, api, oidc | Passed |
+| Unit tests: modules | `TestRealSSSDValidate` failed: it expected `sssctl` to work, and here it has no schema. The test now accepts the reported basic check on such hosts. **Not re-run on the device**; re-run passed in the sandbox, where `sssctl` has its schema |
+| End to end with real armv7 server and agent (init and service tools are **shims**): delivery, dry run and rollback, drift, offline and revocation, install script and pasted install command, mTLS refusals, long-poll drain, certificate and CA rotation, self-update with rollback | Passed |
+| Real HAProxy validator, reverse proxy | Not run: HAProxy is not installed there |
+| The server's install command pasted into the device's shell (installer detects `nura`, `armv7`, OpenRC; BusyBox `sha256sum`), installing under a temporary prefix | Passed |
+| The device's own SSSD settings, comments removed and the password replaced by a dummy secret, managed in a sandbox directory with the **real** `sssctl` and a **shim** `rc-service`: dry run, apply (`600 root root`), broken config refused, secret absent from logs | Passed (basic check only, as reported in each result) |
+| Memory in use: agent 5.5 MB, server 47 MB resident | Measured |
+| Managing the live SSSD on the device | **Not run**: nothing was installed |
+
+Also on 2026-12-05, in the sandbox: all unit and end-to-end tests passed with the
+install command added, and the Enroll page showed the command in headless
+Chromium.
+
 ## Update, 2026-12-04: SSSD on Alpine, and OIDC
 
 | Check | Where | Result |
@@ -157,7 +182,7 @@ Earlier failures of this suite, in order:
 
 - Real Debian, Ubuntu and Alpine machines or VMs: the tests above use privileged
   containers, which differ in boot order, cgroups and sandboxing.
-- armv7 hardware.
+- armv7 hardware with real services (see the 2026-12-05 update for what ran).
 - HAProxy under real traffic, including that reloads are graceful (not measured),
   and `conf.d` loading.
 - SSSD against a real LDAP or AD server; logins; cache clearing (shim only).
