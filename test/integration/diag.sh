@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -u
-docker build -q -t d -f test/integration/Dockerfile.openrc test/integration
-docker run -d --name a --privileged d >/dev/null
+if ! { docker build -t sssd-diag -f test/integration/Dockerfile.openrc test/integration && docker run -d --name a --privileged sssd-diag; } >/tmp/b.log 2>&1; then
+	echo "::error::$(tail -n 20 /tmp/b.log | cut -c1-200 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+	exit 1
+fi
 sleep 8
 note() { # title script
 	out=$(docker exec a sh -c "$2" 2>&1 | cut -c1-200 | tail -n 35 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
