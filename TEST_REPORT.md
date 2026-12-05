@@ -10,8 +10,14 @@ dada7f0). Where they differ, the update is newer.
 | Cause of the Alpine SSSD failure | read-only inspection of a real postmarketOS ("nura edge", armv7) host with sssd 2.11.1; Alpine's APKBUILD | `sssctl config-check` fails there too: the package build removes `/usr/share`, including the schema. SSSD itself was running |
 | Fallback check, and that it applies only when the schema is missing | sandbox unit test | Passed |
 | install.sh accepts `ID=nura ID_LIKE=alpine`, refuses an unknown system | sandbox e2e (shims) | Passed |
-| SSSD apply and bad-config refusal on real OpenRC | GitHub `integration.yml` | see the latest run |
-| Config Manager on the real nura host | | **Not run**: nothing was installed or changed there |
+| First fallback version on real OpenRC (run 47409224408, commit 8c24c34) | GitHub | Failed: SSSD crashed after apply, and a bad config was reported applied |
+| Same, with a longer health watch and an `alpine:edge` test host (run 47412595840, commit 1eeed1a) | GitHub | Failed: SSSD still crashed |
+| Cause of the crash (temporary diagnostic workflow) | GitHub | The packaged init script sets `command_background=true` with `sssd -D`. Without that line SSSD starts and stays up, and a bad config fails to start. The inspected postmarketOS host's script, unmodified from its package, lacks the line |
+| **All 33 integration checks**, including Alpine SSSD apply (`600 root root`) and rollback of a bad config (run 47463976183, commit 14d008c) | GitHub, **with that line removed from the Alpine test host's init script** | Passed |
+| CI: build, lint, tests, containers (run 47463976103, commit 14d008c) | GitHub | Passed |
+| Alpine SSSD with the init script as currently packaged | | Fails, as above; not something Config Manager changes |
+| Config Manager on the real postmarketOS host | | **Not run**: nothing was installed or changed there |
+| Local run of unit and end-to-end tests after the OIDC and SSSD changes | sandbox | Passed. golangci-lint on GitHub failed once (a style finding in the OIDC change); fixed; passed |
 | OIDC token checks: RS256, ES256, and 15 kinds of bad token | sandbox, stand-in provider written for the test | Passed |
 | OIDC sign-in flow: roles, demotion, takeover by reused username, forged state, one-time hand-off, disabling OIDC | sandbox, stand-in provider | Passed |
 | Sign-in, config history and sign-out in headless Chromium, provider on another host name | sandbox, stand-in provider, temporary test not kept in the repository | Failed first: a UI function named `history` hid `window.history`; renamed; passed |
