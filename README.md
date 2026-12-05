@@ -105,8 +105,15 @@ Second factors are the provider's job; local TOTP does not apply.
 ## Enroll a host
 
 Create a token (UI "Enroll", or `POST /api/tokens`). It works once and expires.
-On the host, as root, with `curl` and `openssl` 3 installed, copy
-`scripts/install.sh` from this repository (not from your server) and run:
+The server shows a command to paste into a root shell on the new host (it needs
+`curl` and `openssl` 3). It needs `CM_RELEASE_PUBKEY`, a correct `CM_PUBLIC_URL`
+and an uploaded release. The command pins the hash of the installer it downloads,
+and the installer pins the server's CA and your release key. The token ends up in
+that shell's history; it is useless after first use.
+
+The command is only as trustworthy as the server that shows it. To avoid
+trusting the server for the first install, copy `scripts/install.sh` from this
+repository instead and run:
 
 ```sh
 read -rs CM_ENROLL_TOKEN && export CM_ENROLL_TOKEN

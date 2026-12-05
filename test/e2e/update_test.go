@@ -42,7 +42,7 @@ func upload(s *server, dir, version string) (int, string) {
 // plant copies a release straight into the server's volume, as an attacker who
 // controls the server could.
 func plant(t *testing.T, s *server, dir, version string) {
-	for _, f := range []string{"config-manager-agent-linux-amd64", "manifest.json", "manifest.sig"} {
+	for _, f := range []string{"config-manager-agent-linux-" + hostArch(), "manifest.json", "manifest.sig"} {
 		d, err := os.ReadFile(dir + "/" + f)
 		if err != nil {
 			t.Fatal(err)
@@ -102,7 +102,7 @@ func TestSelfUpdate(t *testing.T) {
 
 			// The server refuses damaged uploads...
 			bad := release(t, "1.2.0", releaseKey, "#!/bin/sh\necho 1.2.0\n")
-			write(t, bad+"/config-manager-agent-linux-amd64", "#!/bin/sh\necho tampered\n")
+			write(t, bad+"/config-manager-agent-linux-"+hostArch(), "#!/bin/sh\necho tampered\n")
 			repack(t, bad, "1.2.0")
 			if code, body := upload(s, bad, "1.2.0"); code != 400 || !strings.Contains(body, "signed hash") {
 				t.Fatal("server accepted a tampered release", code, body)

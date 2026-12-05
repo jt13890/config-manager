@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,6 +33,27 @@ var bin, repo, releaseKey, releasePub string
 // qemu, if set through CM_E2E_QEMU, runs an armv7 agent under emulation.
 var qemu = os.Getenv("CM_E2E_QEMU")
 
+// prebuilt, if set through CM_E2E_PREBUILT, is a directory of binaries built
+// elsewhere, for test hosts without a Go toolchain: server, release-sign and
+// agent-VERSION-GOARCH, all agents built with the key in keys/release.pub.
+var prebuilt = os.Getenv("CM_E2E_PREBUILT")
+
+// hostArch names the agent artifact the agent under test downloads.
+func hostArch() string {
+	if qemu != "" || runtime.GOARCH == "arm" {
+		return "armv7"
+	}
+	return "amd64"
+}
+
+func copyFile(from, to string) error {
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(to, data, 0o755)
+}
+
 func sh(dir string, env []string, name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
@@ -42,6 +65,9 @@ func sh(dir string, env []string, name string, args ...string) error {
 }
 
 func buildAgent(out, version, goarch string) error {
+	if prebuilt != "" {
+		return copyFile(prebuilt+"/agent-"+version+"-"+goarch, out)
+	}
 	return sh(repo, []string{"CGO_ENABLED=0", "GOARCH=" + goarch, "GOARM=7"}, "go", "build", "-o", out,
 		"-ldflags", "-X main.version="+version+" -X main.updateKey="+releasePub, "./cmd/agent")
 }
@@ -58,11 +84,24 @@ func TestMain(m *testing.M) {
 	}
 	defer func() { _ = os.RemoveAll(bin) }()
 	for _, c := range []string{"server", "release-sign"} {
-		if err := sh(repo, []string{"CGO_ENABLED=0"}, "go", "build", "-o", bin+"/"+c, "./cmd/"+c); err != nil {
+		if prebuilt != "" {
+			err = copyFile(prebuilt+"/"+c, bin+"/"+c)
+		} else {
+			err = sh(repo, []string{"CGO_ENABLED=0"}, "go", "build", "-o", bin+"/"+c, "./cmd/"+c)
+		}
+		if err != nil {
 			panic(err)
 		}
 	}
-	if err := sh(bin, nil, bin+"/release-sign", "keygen", "-out", bin+"/keys"); err != nil {
+	if prebuilt != "" {
+		if err = os.Mkdir(bin+"/keys", 0o700); err == nil {
+			err = errors.Join(copyFile(prebuilt+"/keys/release.key", bin+"/keys/release.key"),
+				copyFile(prebuilt+"/keys/release.pub", bin+"/keys/release.pub"))
+		}
+	} else {
+		err = sh(bin, nil, bin+"/release-sign", "keygen", "-out", bin+"/keys")
+	}
+	if err != nil {
 		panic(err)
 	}
 	releaseKey = bin + "/keys/release.key"
@@ -72,7 +111,7 @@ func TestMain(m *testing.M) {
 	}
 	releasePub = strings.TrimSpace(string(pub))
 	arch := "amd64"
-	if qemu != "" {
+	if hostArch() == "armv7" {
 		arch = "arm"
 	}
 	if err := buildAgent(bin+"/agent", "1.0.0", arch); err != nil {

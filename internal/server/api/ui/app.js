@@ -56,11 +56,19 @@ const pages = {
     show(el('h2', null, 'Deployments'), table(['Time', 'Host', 'Service', 'Status', 'Message'], d.map(x => [x.time, x.hostname, x.service, x.status, x.message])));
   },
   async Enroll() {
-    const out = el('pre');
+    const out = el('pre'), command = el('div');
     show(el('h2', null, 'Enrollment token'), form('Create token', async d => {
       const t = await api('POST', '/api/tokens', {group: d.group, ttl_seconds: Number(d.ttl) || 3600});
       out.textContent = `Token (shown once): ${t.token}\nCA fingerprint:     ${t.ca_fingerprint}\nServer:             ${t.server}\nExpires:            ${when(t.expires)}`;
-    }, field('group'), field('ttl', {type: 'number', placeholder: 'lifetime in seconds (3600)'})), out);
+      if (!t.install_command) {
+        command.replaceChildren(el('p', null, 'No install command: ' + t.install_unavailable + '.'));
+        return;
+      }
+      const text = el('textarea', {rows: 4, readonly: '', 'aria-label': 'install command'});
+      text.value = t.install_command;
+      command.replaceChildren(el('h3', null, 'Install the agent'), el('p', null, 'Paste into a root shell on the new host. It needs curl and openssl 3.'),
+        text, button('Copy', async () => { text.select(); await navigator.clipboard.writeText(text.value); }));
+    }, field('group'), field('ttl', {type: 'number', placeholder: 'lifetime in seconds (3600)'})), out, command);
   },
   async Secrets() {
     const s = await api('GET', '/api/secrets');

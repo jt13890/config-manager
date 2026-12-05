@@ -61,7 +61,7 @@ paths:
     post:
       summary: Create a one-time enrollment token (admin)
       requestBody: {required: true, content: {application/json: {schema: {type: object, properties: {group: {type: string}, ttl_seconds: {type: integer}}}}}}
-      responses: {"200": {description: "token, expires, ca_fingerprint, server"}}
+      responses: {"200": {description: "token, expires, ca_fingerprint, server, and install_command or install_unavailable"}}
   /api/hosts:
     get: {summary: List hosts and their last status (readonly), responses: {"200": {description: Hosts}}}
   /api/hosts/{id}:
@@ -146,6 +146,12 @@ paths:
       - {name: version, in: path, required: true, schema: {type: string}}
       - {name: file, in: path, required: true, schema: {type: string}}
     get: {summary: "Agent port. Release file; verify its signature", security: [], responses: {"200": {description: File}}}
+  /v1/install.sh:
+    get:
+      summary: "Agent port. Installer with this server's settings; the install command pins its hash"
+      security: []
+      parameters: [{name: version, in: query, required: true, schema: {type: string}}]
+      responses: {"200": {description: Shell script}, "404": {description: No release key or invalid version}}
   /v1/enroll:
     post:
       summary: "Agent port. Exchange a one-time token for a certificate"

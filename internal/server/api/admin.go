@@ -403,7 +403,13 @@ func (s *Server) newToken(w http.ResponseWriter, r *http.Request, u User) error 
 		return err
 	}
 	s.audit(r.Context(), u.Name, "token.create", t.ID, "group="+req.Group)
-	return ok(w, map[string]any{"token": token, "expires": t.Expires, "ca_fingerprint": s.CA.Fingerprint(), "server": s.PublicURL})
+	out := map[string]any{"token": token, "expires": t.Expires, "ca_fingerprint": s.CA.Fingerprint(), "server": s.PublicURL}
+	if command, err := s.installCommand(r.Context(), req.Group, token); err == nil {
+		out["install_command"] = command
+	} else {
+		out["install_unavailable"] = err.Error()
+	}
+	return ok(w, out)
 }
 
 func (s *Server) getHost(w http.ResponseWriter, r *http.Request, _ User) error {

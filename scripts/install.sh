@@ -5,12 +5,16 @@
 #   CM_ENROLL_TOKEN=... ./install.sh --server https://cm.example.com:8443 \
 #       --ca-fingerprint HEX --release-key BASE64 --version 1.0.0
 #
+# The server also serves this script with its own values filled in: use the
+# command shown when you create an enrollment token.
+#
 # CM_PREFIX (a directory) and CM_INIT exist for testing.
 set -eu
 umask 022
 
 die() { echo "install: $*" >&2; exit 1; }
 
+# A server that serves this script fills these in; options override them.
 SERVER='' FP='' KEY='' VERSION=''
 while [ $# -gt 0 ]; do
 	[ $# -ge 2 ] || die "$1 needs a value"

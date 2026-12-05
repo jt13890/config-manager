@@ -5,6 +5,7 @@ package e2e
 import (
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -52,6 +53,34 @@ func TestInstallScript(t *testing.T) {
 		if !strings.Contains(calls, want.call) {
 			t.Error(kind, "service not started:", calls)
 		}
+	}
+	// The command the server hands out, pasted into a shell as it is.
+	var tok struct {
+		Command string `json:"install_command"`
+		Missing string `json:"install_unavailable"`
+	}
+	paste := func(command string) (string, string, error) {
+		prefix, ctl := t.TempDir(), t.TempDir()
+		c := exec.Command("sh", "-c", command)
+		c.Env = append(os.Environ(), "PATH="+shims+":"+os.Getenv("PATH"), "SHIM_CTL="+ctl, "SHIM_ROOT="+prefix,
+			"CM_PREFIX="+prefix, "CM_INIT=openrc")
+		out, err := c.CombinedOutput()
+		return prefix, string(out), err
+	}
+	s.api("POST", "/api/tokens", map[string]any{"group": "web"}, &tok)
+	if tok.Command == "" {
+		t.Fatal("no install command: " + tok.Missing)
+	}
+	prefix, out, err := paste(tok.Command)
+	if _, serr := os.Stat(prefix + "/var/lib/config-manager/identity.pem"); err != nil || serr != nil {
+		t.Fatal("pasted command:", err, serr, out)
+	}
+	// A script other than the one the command was made for is not run.
+	s.api("POST", "/api/tokens", map[string]any{"group": "web"}, &tok)
+	altered := regexp.MustCompile(`[0-9a-f]{64}  `).ReplaceAllString(tok.Command, strings.Repeat("0", 64)+"  ")
+	prefix, out, _ = paste(altered)
+	if _, err := os.Stat(prefix + "/usr/local/bin/config-manager-agent"); err == nil || strings.Contains(out, "install: ") {
+		t.Fatal("a script with the wrong hash ran:", out)
 	}
 	// A derivative is accepted through ID_LIKE; an unrelated system is not.
 	for like, ok := range map[string]bool{"ID=nura\nID_LIKE=alpine\n": true, "ID=plan9\n": false} {

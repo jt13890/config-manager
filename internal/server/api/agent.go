@@ -37,6 +37,7 @@ func (s *Server) AgentHandler() http.Handler {
 		return err
 	}))
 	mux.HandleFunc("GET "+protocol.PathRelease+"{version}/{file}", s.wrap(s.releaseFile))
+	mux.HandleFunc("GET /v1/install.sh", s.wrap(s.serveInstall))
 	mux.HandleFunc("POST "+protocol.PathEnroll, s.wrap(s.enroll))
 	mux.HandleFunc("POST "+protocol.PathCheckin, s.wrap(s.agent(s.checkin)))
 	mux.HandleFunc("POST "+protocol.PathRenew, s.wrap(s.agent(s.renew)))
