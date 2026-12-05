@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -u
-if ! { docker build -t sssd-diag -f test/integration/Dockerfile.openrc test/integration && docker run -d --name a --privileged sssd-diag; } >/tmp/b.log 2>&1; then
+if ! { docker build -t sssd-diag -f test/integration/Dockerfile.openrc test/integration && docker run -d --name diag --privileged sssd-diag; } >/tmp/b.log 2>&1; then
 	echo "::error::$(tail -n 20 /tmp/b.log | cut -c1-200 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
 	exit 1
 fi
 sleep 8
 note() { # title script
-	out=$(docker exec a sh -c "$2" 2>&1 | cut -c1-200 | tail -n 35 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+	out=$(docker exec diag sh -c "$2" 2>&1 | cut -c1-200 | tail -n 35 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
 	echo "::notice title=$1::$out"
 }
 conf='printf "[sssd]\nservices = nss\ndomains = d\n\n[domain/d]\nid_provider = ldap\nldap_uri = ldap://127.0.0.1\nldap_search_base = dc=example,dc=com\n" >/etc/sssd/sssd.conf; chmod 600 /etc/sssd/sssd.conf'
