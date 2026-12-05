@@ -1,0 +1,13 @@
+name: Diag
+on:
+  push:
+    branches: [diag-sssd]
+permissions:
+  contents: read
+jobs:
+  sssd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash test/integration/diag.sh
