@@ -8,6 +8,10 @@ RUN apk add --no-cache openrc haproxy curl openssl
 ARG EDGE=https://dl-cdn.alpinelinux.org/alpine/edge
 RUN apk add --no-cache --repository $EDGE/main --repository $EDGE/community --repository $EDGE/testing sssd sssd-openrc \
     || echo "sssd is not installable"
+# The current package's init script combines command_background with "sssd -D",
+# so OpenRC loses the daemon and reports it crashed. Remove that line, which
+# matches the script on the postmarketOS host this was compared with.
+RUN [ ! -f /etc/init.d/sssd ] || sed -i '/^command_background/d' /etc/init.d/sssd
 RUN printf 'rc_sys="docker"\nrc_provide="loopback net"\n' >>/etc/rc.conf \
     && sed -i '/getty/d' /etc/inittab \
     && mkdir -p /run/openrc && touch /run/openrc/softlevel

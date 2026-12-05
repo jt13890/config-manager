@@ -244,6 +244,9 @@ agent whose certificate they have seen.
   is missing, the agent checks only INI syntax and that each domain has a section
   with `id_provider`, and says so in the apply result. Misspelled options and bad
   values get through; a config SSSD cannot start with is rolled back.
+- Some builds of Alpine's `sssd-openrc` script set `command_background=true`
+  while also running `sssd -D`; in testing OpenRC then reports SSSD as crashed,
+  and every apply fails its health check. Check `/etc/init.d/sssd` for that line.
 - When importing an existing `sssd.conf`, replace the bind password with a secret
   reference and check that no comment still contains it.
 - No automatic import from GitHub releases: upload the archive.
