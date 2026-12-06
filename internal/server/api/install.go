@@ -30,7 +30,7 @@ func (s *Server) installScript(version string) (string, error) {
 	server := strings.TrimSuffix(s.PublicURL, "/")
 	switch {
 	case s.ReleaseKey == nil:
-		return "", errors.New("set CM_RELEASE_PUBKEY on the server")
+		return "", errors.New("the server has no release key")
 	case !installURLRE.MatchString(server):
 		return "", errors.New("CM_PUBLIC_URL must be a plain https URL")
 	case !signing.ValidVersion(version):

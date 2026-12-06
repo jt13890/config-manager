@@ -26,18 +26,24 @@ flowchart LR
 
 ```sh
 git clone https://github.com/jt13890/config-manager && cd config-manager/deploy/compose
-mkdir -p secrets
-openssl rand -base64 24 > secrets/admin_password    # first administrator: admin
-openssl rand -hex 24 > secrets/db_password          # PostgreSQL only
-chmod 755 secrets && chmod 644 secrets/*            # the container runs as uid 65532
-export CM_SERVER_NAMES=cm.example.com,localhost,127.0.0.1
-export CM_PUBLIC_URL=https://cm.example.com:8443
-export CM_RELEASE_PUBKEY=...                        # see "Releases"
+export CM_PUBLIC_URL=https://cm.example.com:8443     # the address hosts will use
 docker compose up -d --build
+docker compose exec server config-manager-server admin-password   # sign in as admin
 ```
 
-Keep the parent directory of `secrets/` private. Until a release is published to
-`ghcr.io`, `--build` builds the image locally.
+There is nothing else to create. On first start the server generates:
+
+| Generated | Where | Notes |
+|---|---|---|
+| internal CA and TLS certificate | `ca` volume | the certificate covers the host in `CM_PUBLIC_URL` |
+| secrets encryption key | `keys` volume | |
+| release signing key | `keys` volume | signs the agent built into the image, which is then published; see [Releases](#releases-remote-update-and-rollback) |
+| first administrator's password | `keys` volume | removed once you change it with `PUT /api/users/admin`; set `CM_ADMIN_PASSWORD` to choose it instead |
+| PostgreSQL password | `dbsecret` volume | PostgreSQL variant only |
+
+Keep `CM_PUBLIC_URL` set for later `docker compose` commands (a `.env` file next
+to `compose.yaml` does that). Until a release is published to `ghcr.io`,
+`--build` builds the image locally.
 
 | Variant | Command |
 |---|---|
@@ -45,8 +51,8 @@ Keep the parent directory of `secrets/` private. Until a release is published to
 | PostgreSQL | `docker compose -f compose.yaml -f compose.postgres.yaml up -d` |
 | Behind HAProxy (TLS passthrough) | `docker compose -f compose.yaml -f compose.proxy.yaml up -d` |
 
-The UI is at `https://cm.example.com:8444`, bound to 127.0.0.1 unless
-`CM_ADMIN_BIND` says otherwise. Its certificate comes from the internal CA
+The UI is at `https://localhost:8444` on the server, bound to 127.0.0.1 unless
+`CM_ADMIN_BIND` says otherwise (add the name you use to `CM_SERVER_NAMES`). Its certificate comes from the internal CA
 (`docker compose exec server config-manager-server ca-cert`); set
 `CM_ADMIN_TLS_CERT` and `CM_ADMIN_TLS_KEY` to use your own. Turn on TOTP with
 `POST /api/me/totp`, then `/api/me/totp/confirm` (there is no UI page for it).
@@ -63,10 +69,11 @@ Every variable also accepts `NAME_FILE` (except `CM_ADMIN_TLS_KEY`, which is a p
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSLMODE` | PostgreSQL; sslmode `require` |
 | `CM_CA_DIR`, `CM_SECRET_KEY_FILE`, `CM_RELEASES_DIR` | under `CM_DATA_DIR` |
 | `CM_AGENT_LISTEN`, `CM_ADMIN_LISTEN`, `CM_OPS_LISTEN` | `:8443`, `:8444`, `127.0.0.1:8081` |
-| `CM_SERVER_NAMES` | `localhost,127.0.0.1` |
-| `CM_PUBLIC_URL` | agent URL shown with new tokens |
-| `CM_ADMIN_USER`, `CM_ADMIN_PASSWORD` | `admin`; used only when no user exists |
-| `CM_RELEASE_PUBKEY` | verify release uploads |
+| `CM_SERVER_NAMES` | `localhost,127.0.0.1`; the host in `CM_PUBLIC_URL` is added |
+| `CM_PUBLIC_URL` | agent URL used in install commands, `https://localhost:8443` |
+| `CM_ADMIN_USER`, `CM_ADMIN_PASSWORD` | `admin`, generated; used only when no user exists |
+| `CM_RELEASE_PUBKEY` | empty: the server generates a signing key. Set: only releases signed with this key are accepted |
+| `CM_AGENT_DIR` | bundled agents, `/usr/local/share/config-manager/agents` |
 | `CM_TRUSTED_PROXIES` | empty (proxy header refused) |
 | `CM_POLL_SECONDS`, `CM_AGENT_CERT_LIFETIME` | `5`, `720h` |
 | `CM_OIDC_*` | off; see below |
@@ -106,8 +113,8 @@ Second factors are the provider's job; local TOTP does not apply.
 
 Create a token (UI "Enroll", or `POST /api/tokens`). It works once and expires.
 The server shows a command to paste into a root shell on the new host (it needs
-`curl` and `openssl` 3). It needs `CM_RELEASE_PUBKEY`, a correct `CM_PUBLIC_URL`
-and an uploaded release. The command pins the hash of the installer it downloads,
+`curl` and `openssl` 3). It needs a correct `CM_PUBLIC_URL` and a release, which
+a server running from the image publishes itself. The command pins the hash of the installer it downloads,
 and the installer pins the server's CA and your release key. The token ends up in
 that shell's history; it is useless after first use.
 
@@ -118,10 +125,12 @@ repository instead and run:
 ```sh
 read -rs CM_ENROLL_TOKEN && export CM_ENROLL_TOKEN
 sh install.sh --server https://cm.example.com:8443 --ca-fingerprint HEX \
-  --release-key "$CM_RELEASE_PUBKEY" --version 1.0.0
+  --release-key "$KEY" --version "$VERSION"
 ```
 
-The version must already be uploaded to the server. Agent state is in
+`$KEY` is your `CM_RELEASE_PUBKEY`, or the output of
+`docker compose exec server config-manager-server release-pubkey`. The version
+must be published on the server. The key is pinned on the host at enrollment. Agent state is in
 `/var/lib/config-manager`; extra flags go in `CM_AGENT_OPTS`
 (`/etc/default/config-manager-agent`, or `/etc/conf.d/config-manager-agent`).
 
@@ -150,19 +159,32 @@ directory (for example `EXTRAOPTS="-f /etc/haproxy/conf.d"` in
 
 ## Releases, remote update and rollback
 
-One time: `make keys` on a trusted machine. In GitHub, create an environment
-named `release` with required reviewers, add the contents of `keys/release.key`
-as its secret `CM_RELEASE_PRIVATE_KEY`, and add `keys/release.pub` as the
-repository variable `CM_RELEASE_PUBKEY`. Keep an offline copy of the key.
+Agents only install releases signed with the key pinned at enrollment. Choose who
+holds that key **before enrolling hosts**; changing it later means re-enrolling.
 
-Per release: push a tag `vX.Y.Z`. The workflow builds and signs the agents,
-publishes a GitHub release and pushes the server image. (Offline instead:
+**Automatic (default).** The server generates the key and signs the agent built
+into its image. To update agents, upgrade the server
+(`git pull && docker compose up -d --build`), then target the new version, which
+`GET /api/releases` lists. Nothing moves until you do. A source build is numbered
+by build date (`0.yymmdd.hhmm`, UTC) unless `--build-arg VERSION=x.y.z` is given.
+The catch: whoever controls the server can sign agent binaries.
+
+**Offline key.** The server only verifies. One time: `make keys` on a trusted
+machine, and start the server with `CM_RELEASE_PUBKEY` set to
+`keys/release.pub`. For releases built by GitHub, create an environment named
+`release` with required reviewers, add the contents of `keys/release.key` as its
+secret `CM_RELEASE_PRIVATE_KEY`, and add `keys/release.pub` as the repository
+variable `CM_RELEASE_PUBKEY`. Keep an offline copy of the key. Per release: push
+a tag `vX.Y.Z`. The workflow builds and signs the agents, publishes a GitHub
+release and pushes the server image. (Offline instead:
 `make release VERSION=1.1.0`.) Upload the archive to your server:
 
 ```sh
 curl --cacert ca.crt -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/gzip' \
   --data-binary @config-manager-release-1.1.0.tar.gz https://cm.example.com:8444/api/releases
 ```
+
+Without those GitHub settings, pushing a tag publishes only the server image.
 
 Target it globally (`PUT /api/rollout`), per group or per host (`agent_version`);
 host beats group beats global. `hold: true` freezes a host. An older version is
@@ -182,7 +204,7 @@ Upgrade: back up, then `docker compose pull && docker compose up -d`.
 |---|---|---|
 | `db` | all records (SQLite) | configs, hosts, audit log gone |
 | `ca` | CA key and certificates | every agent must re-enroll |
-| `keys` | secrets encryption key | stored secrets and TOTP unreadable |
+| `keys` | secrets encryption key, generated release key, initial password | stored secrets and TOTP unreadable; enrolled agents cannot be updated and must be reinstalled |
 | `releases` | signed agent releases | upload them again |
 
 ```sh
@@ -238,10 +260,11 @@ agent whose certificate they have seen.
 |---|---|---|
 | Stolen enrollment token | single use, expiry (1 h default), stored hashed, audited; CA fingerprint pinning stops interception | whoever uses it first enrolls a host into its group and receives that group's configs **and secrets**. Use short lifetimes and watch for unknown hosts |
 | Stolen agent key | revocation is checked on every request; 30-day certificates | until revoked, the thief reads that host's configs and secrets |
-| Compromised server | cannot ship unsigned agent binaries; agents only write paths their modules own | **it controls the managed services.** HAProxy and SSSD settings can lead to code execution or logins on hosts, so treat the server as root-equivalent. It can also read all secrets, and set `allow_downgrade` to install an older, validly signed agent |
-| Malicious update | Ed25519 key built into the agent; signed version must match; hash and size checked; automatic rollback | whoever holds the signing key (including via a compromised GitHub account or workflow) owns the fleet. Protect the `release` environment, or sign offline |
+| Compromised server | with an offline release key it cannot ship unsigned agent binaries; agents only write paths their modules own | **it controls the managed services.** HAProxy and SSSD settings can lead to code execution or logins on hosts, so treat the server as root-equivalent. It can also read all secrets, and set `allow_downgrade` to install an older, validly signed agent. **With the default generated key it can also sign any binary and run it as root on every host** |
+| Malicious update | Ed25519 key pinned at enrollment or built into the agent; signed version must match; hash and size checked; automatic rollback | whoever holds the signing key (including via a compromised GitHub account or workflow) owns the fleet. Protect the server's `keys` volume, or use an offline key and protect it |
 | Spoofed proxy identity header | refused unless from `CM_TRUSTED_PROXIES`; certificate chain re-checked | a broad trusted range, or a compromised proxy, allows impersonation with observed (public) certificates |
 | Compromised identity provider | local accounts are separate; the provider can only grant the mapped roles | whoever controls it, or the mapped groups, gets those roles, up to admin |
+| Theft of generated passwords | the first password is readable only with access to the `keys` volume and is deleted when changed; it is never logged | the PostgreSQL password file is world-readable inside its volume, which only the database containers and the server mount |
 | Database theft | secrets sealed with a key kept on another volume; passwords argon2id; tokens hashed | raw config files are stored in clear, so put passwords in secrets, not in file text |
 
 ## Limits

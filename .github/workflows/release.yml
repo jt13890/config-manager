@@ -16,11 +16,17 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make test
+      # Optional: without a signing key only the image is published, and each
+      # server signs the agent bundled in it with its own key.
       - name: Build and sign agents
         env:
           CM_RELEASE_PRIVATE_KEY: ${{ secrets.CM_RELEASE_PRIVATE_KEY }}
           RELEASE_PUBKEY: ${{ vars.CM_RELEASE_PUBKEY }}
         run: |
+          if [ -z "$CM_RELEASE_PRIVATE_KEY" ] && [ -z "$RELEASE_PUBKEY" ]; then
+            echo "::notice::no signing key configured; publishing the image only"
+            exit 0
+          fi
           test -n "$CM_RELEASE_PRIVATE_KEY" && test -n "$RELEASE_PUBKEY"
           make release VERSION="${GITHUB_REF_NAME#v}" RELEASE_PUBKEY="$RELEASE_PUBKEY"
           # Fail if the secret and the public key built into the agents differ.
@@ -38,7 +44,9 @@ jobs:
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
-          dist/config-manager-release-*.tar.gz dist/config-manager-agent-linux-*
-          dist/manifest.json dist/manifest.sig scripts/install.sh
+        run: |
+          assets=(scripts/install.sh)
+          if [ -f dist/manifest.json ]; then
+            assets+=(dist/config-manager-release-*.tar.gz dist/config-manager-agent-linux-* dist/manifest.json dist/manifest.sig)
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${assets[@]}"

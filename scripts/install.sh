@@ -175,7 +175,7 @@ if [ -f "$STATE/identity.pem" ]; then
 	echo "install: already enrolled"
 else
 	[ -n "${CM_ENROLL_TOKEN:-}" ] || die "set CM_ENROLL_TOKEN"
-	"$BIN" enroll -state-dir "$STATE" -server "$SERVER" -ca-fingerprint "$FP"
+	"$BIN" enroll -state-dir "$STATE" -server "$SERVER" -ca-fingerprint "$FP" -release-key "$KEY"
 fi
 
 # 7. Start.

@@ -3,10 +3,14 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,6 +51,8 @@ func env(name, def string) (string, error) {
 
 type config struct {
 	errs []error
+	// releaseKey is set when this server signs agent releases itself.
+	releaseKey ed25519.PrivateKey
 }
 
 func (c *config) get(name, def string) string {
@@ -81,11 +88,17 @@ func open(ctx context.Context, log *slog.Logger) (*api.Server, *ca.CA, *config, 
 		dsn = u.String()
 	}
 	opts := api.Options{CA: authority, Box: box, Log: log,
-		ReleasesDir: c.get("CM_RELEASES_DIR", filepath.Join(data, "releases")), PublicURL: c.get("CM_PUBLIC_URL", "https://localhost:8443")}
+		ReleasesDir: c.get("CM_RELEASES_DIR", filepath.Join(data, "releases")), PublicURL: c.get("CM_PUBLIC_URL", "https://localhost:8443"),
+		InitialPasswordFile: initialPasswordFile(data)}
 	if k := c.get("CM_RELEASE_PUBKEY", ""); k != "" {
 		if opts.ReleaseKey, err = signing.ParsePublic(k); err != nil {
 			return nil, nil, c, nil, fmt.Errorf("CM_RELEASE_PUBKEY: %w", err)
 		}
+	} else {
+		if c.releaseKey, err = secrets.ReleaseKey(releaseKeyFile(data)); err != nil {
+			return nil, nil, c, nil, fmt.Errorf("release key: %w", err)
+		}
+		opts.ReleaseKey = c.releaseKey.Public().(ed25519.PublicKey)
 	}
 	for _, p := range strings.Split(c.get("CM_TRUSTED_PROXIES", ""), ",") {
 		if p = strings.TrimSpace(p); p == "" {
@@ -127,6 +140,36 @@ func list(s string) []string {
 		}
 	}
 	return out
+}
+
+func releaseKeyFile(data string) string { return filepath.Join(data, "keys", "release.key") }
+
+func initialPasswordFile(data string) string {
+	return filepath.Join(data, "keys", "initial-admin-password")
+}
+
+// serverNames are the names in the server certificate: the configured ones and
+// the host agents are told to connect to.
+func serverNames(configured, publicURL string) []string {
+	names := list(configured)
+	if u, err := url.Parse(publicURL); err == nil && u.Hostname() != "" && !slices.Contains(names, u.Hostname()) {
+		names = append(names, u.Hostname())
+	}
+	return names
+}
+
+// initSecret creates a random password file for another container, such as the
+// database, unless it exists. The file is world-readable because that container
+// runs as another user; keep it on a volume only the two of them mount.
+func initSecret(path string) error {
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return err
+	}
+	return secrets.Create(path, []byte(hex.EncodeToString(b)+"\n"), 0o444)
 }
 
 // openOIDC returns nil unless CM_OIDC_ISSUER is set.
@@ -195,7 +238,17 @@ func serve(ctx context.Context, log *slog.Logger) error {
 	if err := s.Bootstrap(ctx, c.get("CM_ADMIN_USER", "admin"), c.get("CM_ADMIN_PASSWORD", "")); err != nil {
 		return err
 	}
-	cert, err := authority.ServerCert(strings.Split(c.get("CM_SERVER_NAMES", "localhost,127.0.0.1"), ","))
+	if c.releaseKey != nil {
+		// A broken bundle must not keep the server from managing hosts.
+		version, err := s.PublishBundled(c.get("CM_AGENT_DIR", "/usr/local/share/config-manager/agents"), c.releaseKey)
+		switch {
+		case err != nil:
+			log.Error("cannot publish the bundled agent", "error", err.Error())
+		case version != "":
+			log.Info("bundled agent published", "version", version)
+		}
+	}
+	cert, err := authority.ServerCert(serverNames(c.get("CM_SERVER_NAMES", "localhost,127.0.0.1"), s.PublicURL))
 	if err != nil {
 		return err
 	}
@@ -266,8 +319,37 @@ func run(ctx context.Context, args []string) error {
 		return healthcheck()
 	}
 	c := &config{}
-	dir := c.get("CM_CA_DIR", filepath.Join(c.get("CM_DATA_DIR", "/data"), "ca"))
+	data := c.get("CM_DATA_DIR", "/data")
+	dir := c.get("CM_CA_DIR", filepath.Join(data, "ca"))
 	switch {
+	case cmd == "admin-password":
+		pw, err := os.ReadFile(initialPasswordFile(data))
+		if errors.Is(err, fs.ErrNotExist) {
+			return errors.New("no generated password: it was set through CM_ADMIN_PASSWORD, or has since been changed")
+		}
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(pw)
+		return err
+	case cmd == "release-pubkey":
+		// The key this server signs with, when CM_RELEASE_PUBKEY is not set.
+		text, err := os.ReadFile(releaseKeyFile(data))
+		if err != nil {
+			return err
+		}
+		key, err := signing.ParsePrivate(string(text))
+		if err != nil {
+			return err
+		}
+		pub, err := signing.EncodePublic(key.Public().(ed25519.PublicKey))
+		if err != nil {
+			return err
+		}
+		fmt.Println(pub)
+		return nil
+	case cmd == "init-secret" && len(args) == 1:
+		return initSecret(args[0])
 	case cmd == "ca-rotate" && len(args) == 1:
 		if err := ca.Rotate(dir, args[0]); err != nil {
 			return err
@@ -300,7 +382,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		return errors.Join(os.WriteFile(args[0]+".crt", crt, 0o644), os.WriteFile(args[0]+".key", key, 0o600))
 	}
-	return errors.New("usage: server [serve | healthcheck | ca-fingerprint | ca-cert | ca-rotate prepare|activate|retire | issue-cert PREFIX NAME...]")
+	return errors.New("usage: server [serve | healthcheck | admin-password | release-pubkey | init-secret FILE | ca-fingerprint | ca-cert | ca-rotate prepare|activate|retire | issue-cert PREFIX NAME...]")
 }
 
 func main() {

@@ -35,7 +35,10 @@ type Options struct {
 	Box         *secrets.Box
 	ReleasesDir string
 	ReleaseKey  ed25519.PublicKey // optional: verify uploads
-	OIDC        *oidc.Provider    // optional single sign-on
+	// InitialPasswordFile, if set, receives a generated password when the
+	// first administrator is created without one.
+	InitialPasswordFile string
+	OIDC                *oidc.Provider // optional single sign-on
 	// TrustedProxies enables reverse-proxy mode (b). Empty means the header is
 	// never accepted.
 	TrustedProxies []netip.Prefix

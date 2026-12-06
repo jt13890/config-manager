@@ -6,21 +6,34 @@ services:
       DB_HOST: db
       DB_USER: config_manager
       DB_NAME: config_manager
-      DB_PASSWORD_FILE: /run/secrets/db_password
+      DB_PASSWORD_FILE: /data/dbsecret/password
       DB_SSLMODE: disable # traffic stays on the internal network below
-    secrets: [admin_password, db_password]
+    volumes: ["dbsecret:/data/dbsecret:ro"]
     networks: [default, database]
     depends_on:
       db: { condition: service_healthy }
+
+  # Creates the database password once.
+  db-secret:
+    image: ${CM_IMAGE:-ghcr.io/jt13890/config-manager:latest}
+    pull_policy: never # the image the server service pulls or builds
+    command: ["init-secret", "/data/dbsecret/password"]
+    healthcheck: { disable: true }
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["dbsecret:/data/dbsecret"]
 
   db:
     image: ${CM_POSTGRES_IMAGE:-postgres:18-alpine}
     environment:
       POSTGRES_USER: config_manager
       POSTGRES_DB: config_manager
-      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
-    secrets: [db_password]
-    volumes: ["postgres:/var/lib/postgresql"]
+      POSTGRES_PASSWORD_FILE: /run/secrets-db/password
+    volumes: ["postgres:/var/lib/postgresql", "dbsecret:/run/secrets-db:ro"]
+    depends_on:
+      db-secret: { condition: service_completed_successfully }
     networks: [database]
     restart: unless-stopped
     healthcheck:
@@ -31,8 +44,4 @@ services:
 networks:
   database: { internal: true }
 
-volumes: { postgres: {} }
-
-secrets:
-  db_password:
-    file: ${CM_SECRETS_DIR:-./secrets}/db_password
+volumes: { postgres: {}, dbsecret: {} }

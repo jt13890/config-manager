@@ -24,7 +24,14 @@ jobs:
           CM_TEST_POSTGRES: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
       # Runs the real validators, which need root.
       - run: sudo env "PATH=$PATH" go test ./internal/modules/ ./internal/agent/...
-      - run: make e2e
+      - name: make e2e
+        shell: bash
+        run: |
+          make e2e 2>&1 | tee /tmp/e2e.log || {
+            # Annotations are readable without signing in; the full log is not.
+            echo "::error::$(grep -B12 -A3 -- '--- FAIL' /tmp/e2e.log | tail -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          }
       - run: make e2e-arm smoke-arm
       - run: make agents servers && file dist/*
     services:

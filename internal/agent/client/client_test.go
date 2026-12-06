@@ -103,11 +103,11 @@ func newFake(t *testing.T) *fakeServer {
 
 func TestEnrollPinning(t *testing.T) {
 	f := newFake(t)
-	_, err := Enroll(context.Background(), t.TempDir(), f.URL, "tok", strings.Repeat("0", 64), "h")
+	_, err := Enroll(context.Background(), t.TempDir(), f.URL, "tok", strings.Repeat("0", 64), "h", "")
 	if err == nil || f.requests.Load() != 0 {
 		t.Fatal("token sent to an unpinned server", err)
 	}
-	if _, err := Enroll(context.Background(), t.TempDir(), "http://x", "tok", f.fingerprint, "h"); err == nil {
+	if _, err := Enroll(context.Background(), t.TempDir(), "http://x", "tok", f.fingerprint, "h", ""); err == nil {
 		t.Fatal("plain http accepted")
 	}
 }
@@ -116,13 +116,13 @@ func TestEnrollCheckinRenewOffline(t *testing.T) {
 	f := newFake(t)
 	dir := t.TempDir()
 	ctx := context.Background()
-	if _, err := Enroll(ctx, dir, f.URL, "tok", f.fingerprint, "h"); err != nil {
+	if _, err := Enroll(ctx, dir, f.URL, "tok", f.fingerprint, "h", ""); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := os.Stat(dir + "/identity.pem"); st.Mode().Perm() != 0o600 {
 		t.Fatal(st.Mode())
 	}
-	if _, err := Enroll(ctx, dir, f.URL, "tok", f.fingerprint, "h"); err == nil {
+	if _, err := Enroll(ctx, dir, f.URL, "tok", f.fingerprint, "h", ""); err == nil {
 		t.Fatal("re-enrollment overwrote identity")
 	}
 	c, err := Load(dir)

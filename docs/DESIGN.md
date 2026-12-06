@@ -62,7 +62,7 @@ flowchart LR
 | Check-in | long-poll (up to 55 s) with jitter; exponential backoff when offline |
 | Secrets | AES-256-GCM with a key file on its own volume |
 | Reverse proxy | TLS passthrough (mode a) with HAProxy as the main example; header mode (b) supported, off by default, trusted only from listed proxy addresses |
-| Update trust | Ed25519 public key embedded in the agent at build time; the server never holds the private key |
+| Update trust | Ed25519 public key pinned at enrollment (or built into the agent). By default the server generates the private key and signs the agents in its image; with `CM_RELEASE_PUBKEY` it never holds one |
 | Apply safety | journal file per apply so a crash is recovered on next start |
 | Multi-file configs | validate a staged copy of the whole file set, then rename file by file |
 
@@ -73,7 +73,7 @@ flowchart LR
   Hosted runners have Docker, so this can cover what this sandbox cannot.
 - `release.yml`: on a `v*` tag, build agents, sign the manifest, attach to a GitHub Release,
   push the server image to `ghcr.io/<owner>/config-manager`.
-- Signing key: an Actions secret in a protected `release` environment with required approval.
+- Signing key (offline-key mode only; optional): an Actions secret in a protected `release` environment with required approval.
   Offline signing stays possible with `make sign`.
 - Also: Dependabot, SECURITY.md, issue templates, pinned action versions, no secrets in the repo.
 - The server imports releases by upload, or optionally from the GitHub Releases URL.

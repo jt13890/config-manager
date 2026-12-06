@@ -11,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/jt13890/config-manager/internal/modules/registry"
 	"github.com/jt13890/config-manager/internal/server/auth"
 	"github.com/jt13890/config-manager/internal/server/render"
+	"github.com/jt13890/config-manager/internal/server/secrets"
 	"github.com/jt13890/config-manager/internal/server/store"
 	"github.com/jt13890/config-manager/internal/shared/protocol"
 	"github.com/jt13890/config-manager/internal/shared/signing"
@@ -315,13 +318,46 @@ func (s *Server) Bootstrap(ctx context.Context, name, password string) error {
 		return err
 	}
 	if password == "" {
-		return errors.New("no users exist: set CM_ADMIN_PASSWORD or CM_ADMIN_PASSWORD_FILE")
+		if s.InitialPasswordFile == "" {
+			return errors.New("no users exist: set CM_ADMIN_PASSWORD or CM_ADMIN_PASSWORD_FILE")
+		}
+		if password, err = s.newInitialPassword(); err != nil {
+			return err
+		}
+		s.Log.Info("created the first administrator with a generated password", "user", name, "password_file", s.InitialPasswordFile)
 	}
 	if err := s.CreateUser(ctx, name, auth.Admin, password); err != nil {
 		return err
 	}
 	s.audit(ctx, "system", "user.bootstrap", name, "")
 	return nil
+}
+
+// newInitialPassword stores a random password where only someone with access
+// to the server's data can read it. It is never logged.
+func (s *Server) newInitialPassword() (string, error) {
+	password, _ := auth.NewToken()
+	if err := os.MkdirAll(filepath.Dir(s.InitialPasswordFile), 0o700); err != nil {
+		return "", err
+	}
+	// Left over if an earlier start stopped before creating the user.
+	if err := os.Remove(s.InitialPasswordFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return password, secrets.Create(s.InitialPasswordFile, []byte(password+"\n"), 0o600)
+}
+
+// forgetInitialPassword removes the file once the password in it was replaced.
+func (s *Server) forgetInitialPassword(oldHash string) {
+	if s.InitialPasswordFile == "" {
+		return
+	}
+	data, err := os.ReadFile(s.InitialPasswordFile)
+	if err == nil && auth.CheckPassword(oldHash, strings.TrimSpace(string(data))) {
+		if err := os.Remove(s.InitialPasswordFile); err != nil {
+			s.Log.Warn("cannot remove the initial password file", "error", err.Error())
+		}
+	}
 }
 
 func (s *Server) putUser(w http.ResponseWriter, r *http.Request, actor User) error {
@@ -357,7 +393,9 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request, actor User) err
 		}
 	}
 	var u User
+	var oldHash string
 	err := s.Store.Update(r.Context(), kUser, name, &u, func() error {
+		oldHash = u.Password
 		u.Role, u.Disabled = req.Role, req.Disabled
 		if req.ResetIdentity && isExternal {
 			u.Subject = oidcReset
@@ -378,6 +416,9 @@ func (s *Server) putUser(w http.ResponseWriter, r *http.Request, actor User) err
 	}
 	if err != nil {
 		return err
+	}
+	if hash != "" && oldHash != "" {
+		s.forgetInitialPassword(oldHash)
 	}
 	s.audit(r.Context(), actor.Name, "user.save", name, fmt.Sprintf("role=%s disabled=%t password_changed=%t totp_reset=%t", req.Role, req.Disabled, hash != "", req.ResetTOTP))
 	return ok(w, map[string]bool{"ok": true})

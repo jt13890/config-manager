@@ -28,12 +28,7 @@ func Open(path string) (*Box, error) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return nil, err
 		}
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			return nil, err
-		}
-		_, werr := f.Write(data)
-		if err := errors.Join(werr, f.Sync(), f.Close()); err != nil {
+		if err := Create(path, data, 0o600); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
@@ -69,4 +64,14 @@ func (b *Box) Unseal(sealed, context string) (string, error) {
 		return "", errors.New("cannot decrypt: wrong key or damaged data")
 	}
 	return string(p), nil
+}
+
+// Create writes a new file and flushes it. It never replaces an existing one.
+func Create(path string, data []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	return errors.Join(werr, f.Chmod(mode), f.Sync(), f.Close())
 }

@@ -1,4 +1,5 @@
-# Server with SQLite. First: see "Run the server" in README.md.
+# Server with SQLite. Set CM_PUBLIC_URL; keys and the first password are
+# generated. See "Run the server" in README.md.
 name: config-manager
 
 x-hardening: &hardening
@@ -15,7 +16,10 @@ services:
     environment:
       CM_SERVER_NAMES: ${CM_SERVER_NAMES:-localhost,127.0.0.1}
       CM_PUBLIC_URL: ${CM_PUBLIC_URL:-https://localhost:8443}
-      CM_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      # Empty: a random password is generated (config-manager-server admin-password).
+      CM_ADMIN_PASSWORD: ${CM_ADMIN_PASSWORD:-}
+      # Empty: the server creates its own release key and signs the bundled
+      # agent. Set it to sign releases elsewhere instead.
       CM_RELEASE_PUBKEY: ${CM_RELEASE_PUBKEY:-}
       # Single sign-on, off while the issuer is empty. See README.md.
       CM_OIDC_ISSUER: ${CM_OIDC_ISSUER:-}
@@ -26,7 +30,6 @@ services:
       CM_OIDC_ADMIN_GROUPS: ${CM_OIDC_ADMIN_GROUPS:-}
       CM_OIDC_OPERATOR_GROUPS: ${CM_OIDC_OPERATOR_GROUPS:-}
       CM_OIDC_READONLY_GROUPS: ${CM_OIDC_READONLY_GROUPS:-}
-    secrets: [admin_password]
     ports:
       - "${CM_AGENT_BIND:-0.0.0.0}:${CM_AGENT_PORT:-8443}:8443"
       - "${CM_ADMIN_BIND:-127.0.0.1}:${CM_ADMIN_PORT:-8444}:8444"
@@ -39,7 +42,3 @@ services:
     stop_grace_period: 30s
 
 volumes: { db: {}, ca: {}, releases: {}, keys: {} }
-
-secrets:
-  admin_password:
-    file: ${CM_SECRETS_DIR:-./secrets}/admin_password

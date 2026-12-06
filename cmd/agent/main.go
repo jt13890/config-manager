@@ -28,7 +28,7 @@ import (
 // Set with -ldflags at release time.
 var (
 	version   = "dev"
-	updateKey = "" // base64 Ed25519 public key; empty disables self-update
+	updateKey = "" // base64 Ed25519 public key, unless one is pinned at enrollment
 )
 
 func osRelease(root string) (id, ver string) {
@@ -62,6 +62,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 	fingerprint := fs.String("ca-fingerprint", "", "SHA-256 of the server CA (enroll)")
 	wait := fs.Int("wait", 50, "long-poll seconds (run)")
 	binary := fs.String("binary", "/usr/local/bin/config-manager-agent", "installed agent path (self-update)")
+	releaseKey := fs.String("release-key", "", "base64 Ed25519 key to accept updates from (enroll)")
 	updateTimeout := fs.Duration("update-timeout", 3*time.Minute, "time a new version has to check in")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -114,7 +115,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		if token = strings.TrimSpace(token); token == "" {
 			return errors.New("set CM_ENROLL_TOKEN or -token-file")
 		}
-		id, err := client.Enroll(ctx, *stateDir, *server, token, *fingerprint, hostname)
+		id, err := client.Enroll(ctx, *stateDir, *server, token, *fingerprint, hostname, *releaseKey)
 		if err != nil {
 			return err
 		}
@@ -147,6 +148,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 		u, err := updater()
 		if err != nil {
 			return err
+		}
+		if k := c.ReleaseKey(); k != "" {
+			if u.Key, err = signing.ParsePublic(k); err != nil {
+				return fmt.Errorf("enrolled release key: %w", err)
+			}
 		}
 		(&client.Loop{
 			Client: c, Log: log, Wait: *wait, Updater: u,

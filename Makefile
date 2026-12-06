@@ -31,6 +31,7 @@ integration:
 agents:
 	GOARCH=amd64 $(GOBUILD) -ldflags '$(AGENT_LDFLAGS)' -o dist/config-manager-agent-linux-amd64 ./cmd/agent
 	GOARCH=arm GOARM=7 $(GOBUILD) -ldflags '$(AGENT_LDFLAGS)' -o dist/config-manager-agent-linux-armv7 ./cmd/agent
+	echo '$(VERSION)' > dist/VERSION # for a server run with CM_AGENT_DIR=dist
 servers:
 	GOARCH=amd64 $(GOBUILD) -ldflags '-s -w' -o dist/config-manager-server-linux-amd64 ./cmd/server
 	GOARCH=arm64 $(GOBUILD) -ldflags '-s -w' -o dist/config-manager-server-linux-arm64 ./cmd/server

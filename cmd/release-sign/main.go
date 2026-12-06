@@ -2,12 +2,8 @@
 package main
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -62,42 +58,22 @@ func sign(dir, version, keyFile string) error {
 	if err != nil {
 		return err
 	}
-	m := signing.Manifest{Version: version}
-	files := map[string][]byte{}
-	var names []string
-	for _, arch := range []string{"amd64", "armv7"} {
-		name := "config-manager-agent-linux-" + arch
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(data)
-		m.Artifacts = append(m.Artifacts, signing.Artifact{OS: "linux", Arch: arch, File: name, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data))})
-		files[name], names = data, append(names, name)
-	}
-	manifest, err := m.Encode()
+	files, err := signing.Build(key, version, func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, name)) })
 	if err != nil {
 		return err
 	}
-	files[signing.ManifestName], files[signing.SignatureName] = manifest, signing.Sign(key, manifest)
-	for _, n := range []string{signing.ManifestName, signing.SignatureName} {
-		if err := os.WriteFile(filepath.Join(dir, n), files[n], 0o644); err != nil {
-			return err
+	for _, f := range files {
+		if f.Name == signing.ManifestName || f.Name == signing.SignatureName {
+			if err := os.WriteFile(filepath.Join(dir, f.Name), f.Data, 0o644); err != nil {
+				return err
+			}
 		}
-		names = append(names, n)
 	}
 	out, err := os.Create(filepath.Join(dir, "config-manager-release-"+version+".tar.gz"))
 	if err != nil {
 		return err
 	}
-	gz := gzip.NewWriter(out)
-	tw := tar.NewWriter(gz)
-	for _, n := range names {
-		err = errors.Join(err, tw.WriteHeader(&tar.Header{Name: n, Mode: 0o644, Size: int64(len(files[n])), Typeflag: tar.TypeReg}))
-		_, werr := tw.Write(files[n])
-		err = errors.Join(err, werr)
-	}
-	return errors.Join(err, tw.Close(), gz.Close(), out.Close())
+	return errors.Join(signing.Archive(out, files), out.Close())
 }
 
 func main() {

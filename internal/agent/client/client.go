@@ -27,6 +27,7 @@ import (
 
 	"github.com/jt13890/config-manager/internal/agent/apply"
 	"github.com/jt13890/config-manager/internal/shared/protocol"
+	"github.com/jt13890/config-manager/internal/shared/signing"
 )
 
 const (
@@ -38,6 +39,8 @@ const (
 type config struct {
 	Server  string `json:"server"`
 	AgentID string `json:"agent_id"`
+	// ReleaseKey was pinned at enrollment. It replaces any built-in key.
+	ReleaseKey string `json:"release_key,omitempty"`
 }
 
 // Client is an enrolled agent's connection to its server.
@@ -48,6 +51,9 @@ type Client struct {
 	Leaf  *x509.Certificate
 	roots *x509.CertPool
 }
+
+// ReleaseKey is the update key pinned at enrollment, or "".
+func (c *Client) ReleaseKey() string { return c.cfg.ReleaseKey }
 
 func serverURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimRight(raw, "/"))
@@ -157,7 +163,8 @@ func do(ctx context.Context, h *http.Client, method, u string, in any, limit int
 }
 
 // Enroll exchanges a one-time token for a client certificate.
-func Enroll(ctx context.Context, dir, server, token, fingerprint, hostname string) (string, error) {
+// releaseKey, if not empty, is the base64 key this host accepts updates from.
+func Enroll(ctx context.Context, dir, server, token, fingerprint, hostname, releaseKey string) (string, error) {
 	u, err := serverURL(server)
 	if err != nil {
 		return "", err
@@ -168,6 +175,11 @@ func Enroll(ctx context.Context, dir, server, token, fingerprint, hostname strin
 	tlsCfg, err := pinned(fingerprint, u.Hostname())
 	if err != nil {
 		return "", err
+	}
+	if releaseKey != "" {
+		if _, err := signing.ParsePublic(releaseKey); err != nil {
+			return "", fmt.Errorf("release key: %w", err)
+		}
 	}
 	// Create the directory first so the token is not spent if it fails.
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -201,7 +213,7 @@ func Enroll(ctx context.Context, dir, server, token, fingerprint, hostname strin
 	if err := save(dir, key, resp); err != nil {
 		return "", err
 	}
-	cfg, err := json.Marshal(config{Server: u.String(), AgentID: resp.AgentID})
+	cfg, err := json.Marshal(config{Server: u.String(), AgentID: resp.AgentID, ReleaseKey: releaseKey})
 	if err != nil {
 		return "", err
 	}
