@@ -16,7 +16,7 @@ jobs:
       - run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y haproxy sssd-tools qemu-user-static shellcheck
         timeout-minutes: 10
       - run: make build vet shellcheck
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: latest
       - run: make test
