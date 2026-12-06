@@ -3,6 +3,23 @@
 The sections after "Update, 2026-12-04" describe the first version (up to commit
 dada7f0). Where they differ, the update is newer.
 
+## Update, 2026-12-05 (later): automatic keys, dependency updates
+
+| Check | Result |
+|---|---|
+| Unit tests with `-race` (new: bundled release publishing, generated password, secret file, certificate names) | Passed in the sandbox and on GitHub |
+| End to end, new `TestAutomaticSetup`: a server given no key and no password; its pasted install command; the key pinned by the agent; restart with a newer bundled agent; foreign release refused; no update without a rollout, then self-update (init and service tools are **shims**) | Passed in the sandbox and on GitHub |
+| All end to end tests, three times in a row, and once restricted to two loaded cores | Passed (sandbox) |
+| The real image and compose examples (SQLite, PostgreSQL, proxy) with no secrets provided, first `up --build` on PostgreSQL, the pasted install command into a temporary prefix (init commands do nothing), keys unchanged across re-creation | Passed on GitHub (CI run 47603590574, commit 8d42454). Not runnable in the sandbox: base images cannot be pulled there |
+| Real systemd and OpenRC integration | Passed on GitHub (run 47603590613, commit 8d42454), 33 of 33 |
+| `release.yml`, including the new image-only path and `docker/login-action` v4 | **Not run**: no tag has been pushed |
+| Automatic setup on the armv7 device | **Not run** |
+
+On Dependabot pull request #1 one of two CI runs of the same commit failed in
+the end to end step (run 47544916769), the other passed. The failing test could
+not be identified from outside, and the failure did not recur in the runs above.
+CI now publishes the failing test's output as an annotation.
+
 ## Update, 2026-12-05: install command, and real armv7 hardware
 
 Host: a postmarketOS ("nura edge") device, armv7, Linux 3.10.108, 4 cores, 866 MB,
